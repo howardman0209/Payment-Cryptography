@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "64a751c4aeb8064ab376d0afe990af80",
+    "identityHash": "7e791e05c4e8ece8d19569105fc79a8f",
     "entities": [
       {
         "tableName": "payment_keys",
@@ -151,11 +151,65 @@
             "keyArn"
           ]
         }
+      },
+      {
+        "tableName": "aliases",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`aliasName` TEXT NOT NULL, `keyArn` TEXT, PRIMARY KEY(`aliasName`))",
+        "fields": [
+          {
+            "fieldPath": "aliasName",
+            "columnName": "aliasName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyArn",
+            "columnName": "keyArn",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "aliasName"
+          ]
+        }
+      },
+      {
+        "tableName": "tags",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`keyArn` TEXT NOT NULL, `tagKey` TEXT NOT NULL, `tagValue` TEXT NOT NULL, PRIMARY KEY(`keyArn`, `tagKey`))",
+        "fields": [
+          {
+            "fieldPath": "keyArn",
+            "columnName": "keyArn",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tagKey",
+            "columnName": "tagKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tagValue",
+            "columnName": "tagValue",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "keyArn",
+            "tagKey"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '64a751c4aeb8064ab376d0afe990af80')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7e791e05c4e8ece8d19569105fc79a8f')"
     ]
   }
 }

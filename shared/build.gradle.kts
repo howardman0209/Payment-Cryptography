@@ -32,6 +32,7 @@ kotlin {
                 implementation(libs.ktor.server.cio)
                 implementation(libs.ktor.server.content.negotiation)
                 implementation(libs.ktor.serialization.kotlinx.json)
+                implementation(libs.ktor.server.status.pages)
                 implementation(libs.bouncycastle)
                 implementation(libs.room.runtime)
                 implementation(libs.sqlite.bundled)
@@ -43,6 +44,7 @@ kotlin {
 
         getByName("desktopTest").dependencies {
             implementation(kotlin("test"))
+            implementation(libs.ktor.server.test.host)
         }
     }
 }

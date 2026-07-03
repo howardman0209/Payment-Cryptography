@@ -37,6 +37,31 @@ curl http://localhost:8080/healthz
 
 The health check returns the AES zero-key KCV (`66E94B`) as a crypto self-test.
 
+## Control plane API
+
+AWS JSON 1.0 protocol on `POST /`, operation selected by the `X-Amz-Target`
+header (`PaymentCryptographyControlPlane.<Operation>`). Implemented:
+
+- Keys: `CreateKey`, `GetKey`, `DeleteKey`, `RestoreKey`, `ListKeys`,
+  `StartKeyUsage`, `StopKeyUsage` (symmetric TDES/AES keys)
+- Aliases: `CreateAlias`, `GetAlias`, `UpdateAlias`, `DeleteAlias`, `ListAliases`
+- Tags: `TagResource`, `UntagResource`, `ListTagsForResource`
+
+`KeyIdentifier` accepts a key ARN, an alias name (`alias/...`), or an alias ARN.
+SigV4 signatures are not verified — any credentials work. Example:
+
+```sh
+curl -s -X POST http://localhost:8080/ \
+  -H "X-Amz-Target: PaymentCryptographyControlPlane.CreateKey" \
+  -H "Content-Type: application/x-amz-json-1.0" \
+  -d '{"KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY",
+       "KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY",
+       "KeyModesOfUse":{"Encrypt":true,"Decrypt":true,"Wrap":true,"Unwrap":true}},
+       "Exportable":true}'
+```
+
+Desktop state lives in `~/.hsm-emulator/` (SQLite database + PKCS12 KEK).
+
 ## Requirements
 
 - Gradle runs on JDK 17–21 (`gradle.properties` points `org.gradle.java.home`

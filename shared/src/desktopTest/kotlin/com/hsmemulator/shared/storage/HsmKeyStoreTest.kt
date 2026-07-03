@@ -18,7 +18,7 @@ class HsmKeyStoreTest {
 
     private fun newKeyStore(): HsmKeyStore {
         val dir = createTempDirectory("hsm-test")
-        val database = hsmDatabaseBuilder(dir.resolve("hsm.db").toFile()).buildHsmDatabase()
+        val database = createHsmDatabase(dir.resolve("hsm.db").toFile())
         val vault = Pkcs12KeyVault(dir.resolve("kek.p12").toFile(), "test".toCharArray())
         return HsmKeyStore(database, vault)
     }

@@ -8,7 +8,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import com.hsmemulator.shared.controlplane.ControlPlaneRouter
+import com.hsmemulator.shared.controlplane.ControlPlaneService
 import com.hsmemulator.shared.server.HsmServer
+import com.hsmemulator.shared.storage.HsmKeyStore
+import com.hsmemulator.shared.storage.createHsmDatabase
+import com.hsmemulator.shared.vault.AndroidKeyVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +29,9 @@ class HsmService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundWithNotification()
         if (server == null) {
-            val s = HsmServer()
+            val database = createHsmDatabase(this)
+            val keyStore = HsmKeyStore(database, AndroidKeyVault())
+            val s = HsmServer(ControlPlaneRouter(ControlPlaneService(database, keyStore)))
             server = s
             scope.launch {
                 s.start()
