@@ -1,0 +1,88 @@
+package com.hsmemulator.shared.storage
+
+import com.hsmemulator.shared.crypto.Kcv
+import com.hsmemulator.shared.crypto.KeyMaterial
+import com.hsmemulator.shared.model.KeyAttributes
+import com.hsmemulator.shared.model.KeyOrigin
+import com.hsmemulator.shared.model.KeyState
+import com.hsmemulator.shared.vault.KeyVault
+import kotlin.random.Random
+
+/**
+ * Key lifecycle facade: generates working keys, computes KCVs, wraps material
+ * with the platform vault, and persists everything in the Room database.
+ */
+class HsmKeyStore(
+    private val database: HsmDatabase,
+    private val vault: KeyVault,
+) {
+
+    private val dao get() = database.paymentKeyDao()
+
+    suspend fun createSymmetricKey(
+        attributes: KeyAttributes,
+        enabled: Boolean = true,
+        exportable: Boolean = false,
+    ): PaymentKeyEntity {
+        require(attributes.KeyAlgorithm.isSymmetric) {
+            "createSymmetricKey only supports symmetric algorithms, got ${attributes.KeyAlgorithm}"
+        }
+        val material = KeyMaterial.generate(attributes.KeyAlgorithm)
+        val entity = PaymentKeyEntity(
+            keyArn = newKeyArn(),
+            keyAlgorithm = attributes.KeyAlgorithm.name,
+            keyClass = attributes.KeyClass.name,
+            keyUsage = attributes.KeyUsage.name,
+            modesOfUse = attributes.KeyModesOfUse.let {
+                ModesOfUseColumns(
+                    encrypt = it.Encrypt,
+                    decrypt = it.Decrypt,
+                    wrap = it.Wrap,
+                    unwrap = it.Unwrap,
+                    generate = it.Generate,
+                    sign = it.Sign,
+                    verify = it.Verify,
+                    deriveKey = it.DeriveKey,
+                    noRestrictions = it.NoRestrictions,
+                )
+            },
+            keyCheckValue = Kcv.compute(attributes.KeyAlgorithm, material),
+            keyCheckValueAlgorithm = Kcv.algorithmFor(attributes.KeyAlgorithm).name,
+            keyOrigin = KeyOrigin.AWS_PAYMENT_CRYPTOGRAPHY.name,
+            keyState = KeyState.CREATE_COMPLETE.name,
+            enabled = enabled,
+            exportable = exportable,
+            createTimestamp = System.currentTimeMillis(),
+            deletePendingTimestamp = null,
+            wrappedKeyMaterial = vault.wrap(material),
+            publicKeyMaterial = null,
+        )
+        material.fill(0)
+        dao.insert(entity)
+        return entity
+    }
+
+    suspend fun getKey(arn: String): PaymentKeyEntity? = dao.findByArn(arn)
+
+    suspend fun listKeys(): List<PaymentKeyEntity> = dao.listAll()
+
+    suspend fun deleteKey(arn: String) = dao.deleteByArn(arn)
+
+    /** Unwraps and returns the plain working key for cryptographic operations. */
+    suspend fun keyMaterial(arn: String): ByteArray {
+        val entity = dao.findByArn(arn)
+            ?: throw NoSuchElementException("Key not found: $arn")
+        return vault.unwrap(entity.wrappedKeyMaterial)
+    }
+
+    private fun newKeyArn(): String {
+        val keyId = buildString {
+            repeat(16) { append(ARN_ALPHABET[Random.nextInt(ARN_ALPHABET.length)]) }
+        }
+        return "arn:aws:payment-cryptography:local:000000000000:key/$keyId"
+    }
+
+    private companion object {
+        const val ARN_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
+    }
+}

@@ -2,6 +2,8 @@ plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidKmpLibrary)
     alias(libs.plugins.kotlinSerialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
 }
 
 kotlin {
@@ -31,10 +33,25 @@ kotlin {
                 implementation(libs.ktor.server.content.negotiation)
                 implementation(libs.ktor.serialization.kotlinx.json)
                 implementation(libs.bouncycastle)
+                implementation(libs.room.runtime)
+                implementation(libs.sqlite.bundled)
             }
         }
 
         androidMain.get().dependsOn(jvmCommon)
         getByName("desktopMain").dependsOn(jvmCommon)
+
+        getByName("desktopTest").dependencies {
+            implementation(kotlin("test"))
+        }
     }
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
+dependencies {
+    add("kspAndroid", libs.room.compiler)
+    add("kspDesktop", libs.room.compiler)
 }

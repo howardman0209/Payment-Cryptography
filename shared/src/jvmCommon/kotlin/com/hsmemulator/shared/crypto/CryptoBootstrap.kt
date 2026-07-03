@@ -10,6 +10,12 @@ object CryptoBootstrap {
     /**
      * Registers the full BouncyCastle provider. Android ships a stripped-down
      * provider under the same "BC" name, which must be removed first.
+     *
+     * BC is appended (not inserted at position 1): our crypto code requests
+     * "BC" explicitly, and letting BC shadow the default providers breaks
+     * both the JDK PKCS12 keystore (no SecretKey support in BC's PKCS12)
+     * and Android Keystore cipher dispatch.
+     *
      * Returns a human-readable description of the installed provider.
      */
     fun install(): String {
@@ -18,7 +24,7 @@ object CryptoBootstrap {
             Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME)
         }
         if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-            Security.insertProviderAt(BouncyCastleProvider(), 1)
+            Security.addProvider(BouncyCastleProvider())
         }
         return Security.getProvider(BouncyCastleProvider.PROVIDER_NAME).toString()
     }
