@@ -62,6 +62,23 @@ curl -s -X POST http://localhost:8080/ \
 
 Desktop state lives in `~/.hsm-emulator/` (SQLite database + PKCS12 KEK).
 
+## Data plane API
+
+REST-JSON protocol (`Content-Type: application/json`); the key identifier in
+the path is a URL-encoded key ARN, alias name, or alias ARN. Implemented:
+
+- `POST /keys/{KeyIdentifier}/encrypt` — `EncryptData` (symmetric TDES/AES;
+  ECB, CBC, CFB variants, OFB; hex `PlainText`, zero IV by default)
+- `POST /keys/{KeyIdentifier}/decrypt` — `DecryptData`
+- `POST /keys/{KeyIdentifier}/reencrypt` — `ReEncryptData`
+- `POST /mac/generate`, `POST /mac/verify` — `GenerateMac` / `VerifyMac` with
+  `ISO9797_ALGORITHM1`, `ISO9797_ALGORITHM3` (retail MAC), `CMAC`,
+  `HMAC_SHA224/256/384/512`
+
+DUKPT, EMV, and asymmetric attributes are rejected with `ValidationException`
+until implemented. Data plane errors follow AWS status codes
+(`ResourceNotFoundException` → 404, `VerificationFailedException` → 400).
+
 ## Requirements
 
 - Gradle runs on JDK 17–21 (`gradle.properties` points `org.gradle.java.home`

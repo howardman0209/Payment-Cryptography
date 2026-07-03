@@ -13,6 +13,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import com.hsmemulator.shared.controlplane.ControlPlaneRouter
 import com.hsmemulator.shared.controlplane.ControlPlaneService
+import com.hsmemulator.shared.dataplane.DataPlaneService
 import com.hsmemulator.shared.server.HsmServer
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.createHsmDatabase
@@ -25,7 +26,10 @@ fun main() {
     // Fixed dev password: this vault protects test keys on a developer machine.
     val vault = Pkcs12KeyVault(File(dataDir, "kek.p12"), "hsm-emulator-dev".toCharArray())
     val keyStore = HsmKeyStore(database, vault)
-    val server = HsmServer(ControlPlaneRouter(ControlPlaneService(database, keyStore)))
+    val server = HsmServer(
+        ControlPlaneRouter(ControlPlaneService(database, keyStore)),
+        DataPlaneService(keyStore),
+    )
     server.start()
 
     application {

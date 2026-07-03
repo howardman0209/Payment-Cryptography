@@ -1,5 +1,6 @@
 package com.hsmemulator.shared.controlplane
 
+import com.hsmemulator.shared.dataplane.DataPlaneService
 import com.hsmemulator.shared.server.hsmModule
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.createHsmDatabase
@@ -32,7 +33,10 @@ class ControlPlaneApiTest {
             val database = createHsmDatabase(dir.resolve("hsm.db").toFile())
             val keyStore = HsmKeyStore(database, Pkcs12KeyVault(dir.resolve("kek.p12").toFile(), "test".toCharArray()))
             application {
-                hsmModule(ControlPlaneRouter(ControlPlaneService(database, keyStore)))
+                hsmModule(
+                    ControlPlaneRouter(ControlPlaneService(database, keyStore)),
+                    DataPlaneService(keyStore),
+                )
             }
             block(client)
         }

@@ -1,8 +1,8 @@
 package com.hsmemulator.shared.controlplane
 
-import com.hsmemulator.shared.controlplane.HsmApiException.Companion.conflict
-import com.hsmemulator.shared.controlplane.HsmApiException.Companion.notFound
-import com.hsmemulator.shared.controlplane.HsmApiException.Companion.validation
+import com.hsmemulator.shared.api.HsmApiException.Companion.conflict
+import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
+import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.crypto.Kcv
 import com.hsmemulator.shared.model.KeyClass
 import com.hsmemulator.shared.model.KeyState
@@ -143,21 +143,8 @@ class ControlPlaneService(
 
     // --- Helpers ---
 
-    /** Accepts a key ARN, an alias name (alias/...), or an alias ARN. */
-    suspend fun resolveKey(identifier: String): PaymentKeyEntity {
-        val aliasName = when {
-            identifier.startsWith("alias/") -> identifier
-            identifier.contains(":alias/") -> "alias/" + identifier.substringAfter(":alias/")
-            else -> null
-        }
-        val keyArn = if (aliasName != null) {
-            val alias = aliasDao.find(aliasName) ?: throw notFound(identifier)
-            alias.keyArn ?: throw notFound("$identifier is not associated with a key")
-        } else {
-            identifier
-        }
-        return keyDao.findByArn(keyArn) ?: throw notFound(identifier)
-    }
+    private suspend fun resolveKey(identifier: String): PaymentKeyEntity =
+        keyStore.resolveKey(identifier) ?: throw notFound(identifier)
 
     private suspend fun setEnabled(identifier: String, enabled: Boolean): KeyJson {
         val updated = resolveKey(identifier).copy(enabled = enabled)

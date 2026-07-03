@@ -1,16 +1,23 @@
 package com.hsmemulator.shared.server
 
 import com.hsmemulator.shared.HealthStatus
+import com.hsmemulator.shared.api.HsmApiException
 import com.hsmemulator.shared.controlplane.AwsErrorJson
 import com.hsmemulator.shared.controlplane.AwsJson
 import com.hsmemulator.shared.controlplane.ControlPlaneRouter
-import com.hsmemulator.shared.controlplane.HsmApiException
 import com.hsmemulator.shared.crypto.CryptoBootstrap
+import com.hsmemulator.shared.dataplane.DataPlaneService
+import com.hsmemulator.shared.dataplane.DecryptDataRequest
+import com.hsmemulator.shared.dataplane.EncryptDataRequest
+import com.hsmemulator.shared.dataplane.GenerateMacRequest
+import com.hsmemulator.shared.dataplane.ReEncryptDataRequest
+import com.hsmemulator.shared.dataplane.VerifyMacRequest
 import com.hsmemulator.shared.platformName
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
@@ -23,29 +30,26 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 
 val AmzJsonContentType = ContentType("application", "x-amz-json-1.0")
 
-fun Application.hsmModule(controlPlane: ControlPlaneRouter) {
+fun Application.hsmModule(controlPlane: ControlPlaneRouter, dataPlane: DataPlaneService) {
     val provider = CryptoBootstrap.install()
 
     install(ContentNegotiation) { json() }
     install(StatusPages) {
-        exception<HsmApiException> { call, cause ->
-            call.respondText(
-                AwsJson.encodeToString(AwsErrorJson(cause.type, cause.message)),
-                AmzJsonContentType,
-                HttpStatusCode.BadRequest,
-            )
+        exception<HsmApiException> { call, cause -> call.respondAwsError(cause) }
+        exception<SerializationException> { call, cause ->
+            call.respondAwsError(HsmApiException.validation(cause.message ?: "Malformed request body"))
+        }
+        exception<IllegalArgumentException> { call, cause ->
+            call.respondAwsError(HsmApiException.validation(cause.message ?: "Invalid request"))
         }
         exception<Throwable> { call, cause ->
-            call.respondText(
-                AwsJson.encodeToString(
-                    AwsErrorJson("InternalServerException", cause.message ?: "Internal error")
-                ),
-                AmzJsonContentType,
-                HttpStatusCode.InternalServerError,
+            call.respondAwsError(
+                HsmApiException("InternalServerException", cause.message ?: "Internal error", 500)
             )
         }
     }
@@ -70,11 +74,48 @@ fun Application.hsmModule(controlPlane: ControlPlaneRouter) {
             val responseJson = controlPlane.handle(operation, call.receiveText())
             call.respondText(responseJson, AmzJsonContentType)
         }
+
+        // REST-JSON data plane.
+        post("/keys/{keyIdentifier}/encrypt") {
+            val request = AwsJson.decodeFromString<EncryptDataRequest>(call.receiveText())
+            call.respondJson(dataPlane.encryptData(call.keyIdentifier(), request))
+        }
+        post("/keys/{keyIdentifier}/decrypt") {
+            val request = AwsJson.decodeFromString<DecryptDataRequest>(call.receiveText())
+            call.respondJson(dataPlane.decryptData(call.keyIdentifier(), request))
+        }
+        post("/keys/{keyIdentifier}/reencrypt") {
+            val request = AwsJson.decodeFromString<ReEncryptDataRequest>(call.receiveText())
+            call.respondJson(dataPlane.reEncryptData(call.keyIdentifier(), request))
+        }
+        post("/mac/generate") {
+            val request = AwsJson.decodeFromString<GenerateMacRequest>(call.receiveText())
+            call.respondJson(dataPlane.generateMac(request))
+        }
+        post("/mac/verify") {
+            val request = AwsJson.decodeFromString<VerifyMacRequest>(call.receiveText())
+            call.respondJson(dataPlane.verifyMac(request))
+        }
     }
+}
+
+private fun ApplicationCall.keyIdentifier(): String = parameters["keyIdentifier"]!!
+
+private suspend inline fun <reified T> ApplicationCall.respondJson(response: T) {
+    respondText(AwsJson.encodeToString(response), ContentType.Application.Json)
+}
+
+private suspend fun ApplicationCall.respondAwsError(error: HsmApiException) {
+    respondText(
+        AwsJson.encodeToString(AwsErrorJson(error.type, error.message)),
+        AmzJsonContentType,
+        HttpStatusCode.fromValue(error.httpStatus),
+    )
 }
 
 class HsmServer(
     private val controlPlane: ControlPlaneRouter,
+    private val dataPlane: DataPlaneService,
     private val port: Int = DEFAULT_PORT,
 ) {
 
@@ -83,7 +124,7 @@ class HsmServer(
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = port) {
-            hsmModule(controlPlane)
+            hsmModule(controlPlane, dataPlane)
         }.also { it.start(wait = false) }
     }
 

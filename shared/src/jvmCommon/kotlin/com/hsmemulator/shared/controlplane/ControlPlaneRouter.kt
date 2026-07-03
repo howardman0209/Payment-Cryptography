@@ -1,5 +1,6 @@
 package com.hsmemulator.shared.controlplane
 
+import com.hsmemulator.shared.api.HsmApiException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 

@@ -1,0 +1,136 @@
+package com.hsmemulator.shared.dataplane
+
+import com.hsmemulator.shared.api.HsmApiException
+import com.hsmemulator.shared.api.HsmApiException.Companion.notFoundData
+import com.hsmemulator.shared.api.HsmApiException.Companion.validation
+import com.hsmemulator.shared.api.HsmApiException.Companion.verificationFailed
+import com.hsmemulator.shared.crypto.MacCalculator
+import com.hsmemulator.shared.crypto.SymmetricCipher
+import com.hsmemulator.shared.crypto.hexToBytes
+import com.hsmemulator.shared.crypto.toHexUpper
+import com.hsmemulator.shared.model.KeyAlgorithm
+import com.hsmemulator.shared.model.KeyState
+import com.hsmemulator.shared.storage.HsmKeyStore
+import com.hsmemulator.shared.storage.ModesOfUseColumns
+import com.hsmemulator.shared.storage.PaymentKeyEntity
+import java.security.MessageDigest
+
+class DataPlaneService(private val keyStore: HsmKeyStore) {
+
+    suspend fun encryptData(keyIdentifier: String, request: EncryptDataRequest): EncryptDataResponse {
+        val key = usableKey(keyIdentifier) { it.encrypt }
+        val attributes = symmetricAttributes(request.EncryptionAttributes)
+        val cipherText = withKeyMaterial(key) { material ->
+            SymmetricCipher.encrypt(
+                algorithm = key.algorithm(),
+                key = material,
+                mode = attributes.Mode,
+                iv = attributes.InitializationVector?.hexToBytes(),
+                data = request.PlainText.hexToBytes(),
+            )
+        }
+        return EncryptDataResponse(key.keyArn, key.keyCheckValue, cipherText.toHexUpper())
+    }
+
+    suspend fun decryptData(keyIdentifier: String, request: DecryptDataRequest): DecryptDataResponse {
+        val key = usableKey(keyIdentifier) { it.decrypt }
+        val attributes = symmetricAttributes(request.DecryptionAttributes)
+        val plainText = withKeyMaterial(key) { material ->
+            SymmetricCipher.decrypt(
+                algorithm = key.algorithm(),
+                key = material,
+                mode = attributes.Mode,
+                iv = attributes.InitializationVector?.hexToBytes(),
+                data = request.CipherText.hexToBytes(),
+            )
+        }
+        return DecryptDataResponse(key.keyArn, key.keyCheckValue, plainText.toHexUpper())
+    }
+
+    suspend fun reEncryptData(
+        incomingKeyIdentifier: String,
+        request: ReEncryptDataRequest,
+    ): ReEncryptDataResponse {
+        val incoming = decryptData(
+            incomingKeyIdentifier,
+            DecryptDataRequest(request.CipherText, request.IncomingEncryptionAttributes),
+        )
+        val outgoing = encryptData(
+            request.OutgoingKeyIdentifier,
+            EncryptDataRequest(incoming.PlainText, request.OutgoingEncryptionAttributes),
+        )
+        return ReEncryptDataResponse(outgoing.KeyArn, outgoing.KeyCheckValue, outgoing.CipherText)
+    }
+
+    suspend fun generateMac(request: GenerateMacRequest): GenerateMacResponse {
+        val key = usableKey(request.KeyIdentifier) { it.generate }
+        val mac = computeMac(key, request.GenerationAttributes, request.MessageData, request.MacLength)
+        return GenerateMacResponse(key.keyArn, key.keyCheckValue, mac.toHexUpper())
+    }
+
+    suspend fun verifyMac(request: VerifyMacRequest): VerifyMacResponse {
+        val key = usableKey(request.KeyIdentifier) { it.verify }
+        val provided = request.Mac.hexToBytes()
+        val expected = computeMac(
+            key,
+            request.VerificationAttributes,
+            request.MessageData,
+            request.MacLength ?: provided.size,
+        )
+        if (!MessageDigest.isEqual(expected, provided)) {
+            throw verificationFailed("Mac verification failed")
+        }
+        return VerifyMacResponse(key.keyArn, key.keyCheckValue)
+    }
+
+    // --- Helpers ---
+
+    private suspend fun computeMac(
+        key: PaymentKeyEntity,
+        attributes: MacAttributes,
+        messageDataHex: String,
+        macLength: Int?,
+    ): ByteArray {
+        val algorithm = attributes.Algorithm
+            ?: throw validation("Only plain Algorithm MAC attributes are supported; DUKPT and EMV MACs are not implemented yet")
+        val fullMac = withKeyMaterial(key) { material ->
+            MacCalculator.calculate(algorithm, key.algorithm(), material, messageDataHex.hexToBytes())
+        }
+        val length = macLength ?: fullMac.size
+        if (length < 4 || length > fullMac.size) {
+            throw validation("MacLength must be between 4 and ${fullMac.size} for $algorithm")
+        }
+        return fullMac.copyOf(length)
+    }
+
+    private suspend fun usableKey(
+        identifier: String,
+        modePermits: (ModesOfUseColumns) -> Boolean,
+    ): PaymentKeyEntity {
+        val key = keyStore.resolveKey(identifier) ?: throw notFoundData(identifier)
+        if (!key.enabled || key.keyState != KeyState.CREATE_COMPLETE.name) {
+            throw validation("Key ${key.keyArn} is not usable (state=${key.keyState}, enabled=${key.enabled})")
+        }
+        if (!modePermits(key.modesOfUse) && !key.modesOfUse.noRestrictions) {
+            throw validation("Key ${key.keyArn} key modes of use do not permit this operation")
+        }
+        return key
+    }
+
+    private fun symmetricAttributes(union: EncryptionDecryptionAttributes): SymmetricEncryptionAttributes =
+        union.Symmetric
+            ?: throw validation("Only Symmetric encryption attributes are supported; asymmetric, DUKPT and EMV are not implemented yet")
+
+    private suspend fun <T> withKeyMaterial(key: PaymentKeyEntity, block: (ByteArray) -> T): T {
+        val material = keyStore.keyMaterial(key.keyArn)
+        try {
+            return block(material)
+        } catch (e: IllegalArgumentException) {
+            throw HsmApiException.validation(e.message ?: "Invalid request")
+        } finally {
+            material.fill(0)
+        }
+    }
+
+    private fun PaymentKeyEntity.algorithm(): KeyAlgorithm = KeyAlgorithm.valueOf(keyAlgorithm)
+}

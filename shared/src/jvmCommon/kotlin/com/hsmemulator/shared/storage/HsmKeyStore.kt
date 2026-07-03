@@ -68,6 +68,24 @@ class HsmKeyStore(
 
     suspend fun deleteKey(arn: String) = dao.deleteByArn(arn)
 
+    /**
+     * Resolves a key identifier — a key ARN, an alias name (alias/...), or an
+     * alias ARN — to the stored key, or null if it cannot be resolved.
+     */
+    suspend fun resolveKey(identifier: String): PaymentKeyEntity? {
+        val aliasName = when {
+            identifier.startsWith("alias/") -> identifier
+            identifier.contains(":alias/") -> "alias/" + identifier.substringAfter(":alias/")
+            else -> null
+        }
+        val keyArn = if (aliasName != null) {
+            database.aliasDao().find(aliasName)?.keyArn ?: return null
+        } else {
+            identifier
+        }
+        return dao.findByArn(keyArn)
+    }
+
     /** Unwraps and returns the plain working key for cryptographic operations. */
     suspend fun keyMaterial(arn: String): ByteArray {
         val entity = dao.findByArn(arn)
