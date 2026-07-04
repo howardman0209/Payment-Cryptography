@@ -32,8 +32,8 @@ object TdesKeyBlock {
         val binaryKeyData = buildBinaryKeyData(key, padding)
         require(binaryKeyData.size % BLOCK_SIZE == 0) { "Key data must be a multiple of $BLOCK_SIZE bytes" }
 
-        val totalLength = KeyBlockHeader.LENGTH + binaryKeyData.size * 2 + MAC_SIZE * 2
-        val headerAscii = header.copy(versionId = VERSION_ID).render(totalLength)
+        val headerAscii = header.copy(versionId = VERSION_ID)
+            .render(BLOCK_SIZE, binaryKeyData.size * 2, MAC_SIZE * 2)
 
         val mac = KeyBlockKdf.tdesCmac(keys.authenticationKey, headerAscii.encodeToByteArray() + binaryKeyData)
         val cipherText = tdesCbc(Cipher.ENCRYPT_MODE, keys.encryptionKey, mac, binaryKeyData)
@@ -49,9 +49,10 @@ object TdesKeyBlock {
         require(keyBlock.length == header.keyBlockLength) { "Key block length mismatch" }
 
         val keys = KeyBlockKdf.deriveTdes(kbpk)
-        val headerAscii = keyBlock.substring(0, KeyBlockHeader.LENGTH)
+        val headerLength = header.headerCharLength
+        val headerAscii = keyBlock.substring(0, headerLength)
         val macHex = keyBlock.substring(keyBlock.length - MAC_SIZE * 2)
-        val cipherHex = keyBlock.substring(KeyBlockHeader.LENGTH, keyBlock.length - MAC_SIZE * 2)
+        val cipherHex = keyBlock.substring(headerLength, keyBlock.length - MAC_SIZE * 2)
         val mac = macHex.hex()
         val binaryKeyData = tdesCbc(Cipher.DECRYPT_MODE, keys.encryptionKey, mac, cipherHex.hex())
 

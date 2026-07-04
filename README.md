@@ -138,8 +138,18 @@ version is selected by the wrapping key's algorithm. Control plane operations:
 Both codecs are locked to the ANSI X9.143-2022 worked examples and reproduce the
 full key block byte-for-byte: version D from section 8.1.2 (`D0144P0AE00E0000…`)
 and version B from section 8.3.2.2 (`B0096P0TE00E0000…`), including KBEK/KBAK
-derivation, the authenticated ciphertext, and the MAC. Asymmetric exchange
-(TR-34 / RSA / ECDH, `GetParametersForImport`/`Export`) is not implemented yet.
+derivation, the authenticated ciphertext, and the MAC.
+
+Header **optional blocks** are supported (parsed on import, MAC-covered, and
+emittable). Each block is a 2-char ID, a 2-char hex length, and its data; a
+trailing `PB` padding block is added automatically so the header is a multiple
+of the cipher block size (16 for version D, 8 for version B). Verified against
+the section 8.2.1 example with `KS`/`TS`/`PB` blocks
+(`D0192C0AVA1N0300KS08VM9ATS1A…`). Extended-length (>255) blocks such as `CT`
+certificate chains are not supported yet.
+
+Asymmetric exchange (TR-34 / RSA / ECDH, `GetParametersForImport`/`Export`) is
+not implemented yet.
 
 ## Requirements
 
