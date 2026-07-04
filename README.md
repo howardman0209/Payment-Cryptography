@@ -164,8 +164,29 @@ Initial keys (e.g. a KEK) can be imported using RSA wrap/unwrap:
   attributes; the emulator unwraps it with the matching private key.
 
 Verified end-to-end with OpenSSL acting as the external key-distribution host:
-a key wrapped under the returned certificate imports to a matching KCV. TR-34
-key blocks and ECDH (`DiffieHellmanTr31KeyBlock`) are not implemented yet.
+a key wrapped under the returned certificate imports to a matching KCV.
+
+### TR-34 two-pass key blocks
+
+Initial keys can also be imported using the ANSI X9 TR-34 two-pass protocol:
+
+- `GetParametersForImport` with `KeyMaterialType: TR34_KEY_BLOCK` (`RSA_2048`
+  only) — issues the KRD wrapping certificate and import token, as above.
+- `ImportKey` with `Tr34KeyBlock` — the token is a CMS `SignedData` (signed by
+  the KDH) wrapping a CMS `EnvelopedData`: an ephemeral content-encryption key,
+  RSA-wrapped under the KRD wrapping certificate, encrypts a clear key block
+  (`SEQUENCE { version, IssuerAndSerialNumber, key OCTET STRING, header
+  attribute }`, per TR-34 Annex B). The emulator verifies the KDH signature
+  against the supplied `SigningKeyCertificate`, checks the authenticated
+  `randomNonce` attribute against `RandomNonce`, decrypts the envelope with the
+  wrapping private key, and stores the recovered key using the X9.143 header.
+
+The CMS structures use BouncyCastle. The import is verified by a full round trip
+(the test acts as the KDH, building a spec-structured token) covering signature
+verification, nonce checks, and envelope decryption. Byte-level interop against
+the TR-34 Annex B sample token is not yet asserted; certificate-chain validation
+to a pre-imported CA and ECDH (`DiffieHellmanTr31KeyBlock`) are not implemented
+yet.
 
 ## Requirements
 

@@ -5,6 +5,7 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.crypto.Kcv
 import com.hsmemulator.shared.crypto.asym.RsaKeyExchange
+import com.hsmemulator.shared.crypto.asym.Tr34KeyToken
 import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.keyblock.AesKeyBlock
 import com.hsmemulator.shared.crypto.keyblock.KeyBlockHeader
@@ -102,8 +103,11 @@ class ControlPlaneService(
     // --- Asymmetric key exchange parameters (RSA KeyCryptogram) ---
 
     suspend fun getParametersForImport(request: GetParametersForImportRequest): GetParametersForImportResponse {
-        if (request.KeyMaterialType != "KEY_CRYPTOGRAM") {
-            throw validation("Only KEY_CRYPTOGRAM key material type is supported so far; TR-34 and certificates are not implemented yet")
+        if (request.KeyMaterialType != "KEY_CRYPTOGRAM" && request.KeyMaterialType != "TR34_KEY_BLOCK") {
+            throw validation("Supported key material types are KEY_CRYPTOGRAM and TR34_KEY_BLOCK")
+        }
+        if (request.KeyMaterialType == "TR34_KEY_BLOCK" && request.WrappingKeyAlgorithm != "RSA_2048") {
+            throw validation("TR-34 key block import requires RSA_2048")
         }
         val bits = try {
             RsaKeyExchange.bitsFor(request.WrappingKeyAlgorithm)
@@ -145,8 +149,9 @@ class ControlPlaneService(
 
     suspend fun importKey(request: ImportKeyRequest): KeyJson {
         request.KeyMaterial.KeyCryptogram?.let { return importKeyCryptogram(it, request.Tags) }
+        request.KeyMaterial.Tr34KeyBlock?.let { return importTr34KeyBlock(it, request.Tags) }
         val tr31 = request.KeyMaterial.Tr31KeyBlock
-            ?: throw validation("Unsupported import method; only Tr31KeyBlock and KeyCryptogram are implemented")
+            ?: throw validation("Unsupported import method; Tr31KeyBlock, KeyCryptogram and Tr34KeyBlock are implemented")
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val version = tr31.WrappedKeyBlock.firstOrNull()
             ?: throw validation("Empty key block")
@@ -212,6 +217,41 @@ class ControlPlaneService(
         return entity.toKeyJson()
     }
 
+    private suspend fun importTr34KeyBlock(tr34: Tr34KeyBlockImport, tags: List<TagJson>?): KeyJson {
+        val tokenEntity = importTokenDao.find(tr34.ImportToken)
+            ?: throw notFound(tr34.ImportToken)
+        if (tokenEntity.keyMaterialType != "TR34_KEY_BLOCK") {
+            throw validation("Import token ${tr34.ImportToken} was not issued for TR34_KEY_BLOCK")
+        }
+        if (tokenEntity.validUntil < System.currentTimeMillis()) {
+            throw validation("Import token ${tr34.ImportToken} has expired")
+        }
+        val nonce = (tr34.RandomNonce ?: throw validation("RandomNonce is required for TR-34 import")).hexToBytes()
+        val signingCertificate = RsaKeyExchange.certificateFromPem(decodeBase64(tr34.SigningKeyCertificate))
+        val privateKeyBytes = keyStore.reveal(tokenEntity.wrappedPrivateKey)
+        val imported = try {
+            val privateKey = RsaKeyExchange.privateKeyFromPkcs8(privateKeyBytes)
+            Tr34KeyToken.unwrap(tr34.WrappedKeyBlock.hexToBytes(), privateKey, signingCertificate, nonce)
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid TR-34 key block")
+        } catch (e: Exception) {
+            throw validation("TR-34 key block could not be unwrapped: ${e.message}")
+        } finally {
+            privateKeyBytes.fill(0)
+        }
+        val header = KeyBlockHeader.parse(imported.keyBlockHeader)
+        val attributes = Tr31Attributes.attributes(header, imported.key.size)
+        val entity = keyStore.importSymmetricKey(
+            attributes = attributes,
+            material = imported.key,
+            enabled = true,
+            exportable = header.exportability != 'N',
+        )
+        imported.key.fill(0)
+        tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
+        return entity.toKeyJson()
+    }
+
     suspend fun exportKey(request: ExportKeyRequest): WrappedKeyJson {
         val tr31 = request.KeyMaterial.Tr31KeyBlock
             ?: throw validation("Only Tr31KeyBlock export is supported by this emulator")
@@ -271,6 +311,9 @@ class ControlPlaneService(
 
     private fun base64(value: String): String =
         java.util.Base64.getEncoder().encodeToString(value.encodeToByteArray())
+
+    private fun decodeBase64(value: String): String =
+        String(java.util.Base64.getMimeDecoder().decode(value))
 
     // --- Aliases ---
 

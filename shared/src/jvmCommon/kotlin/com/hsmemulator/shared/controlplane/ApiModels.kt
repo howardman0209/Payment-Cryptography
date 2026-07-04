@@ -141,9 +141,20 @@ data class KeyCryptogramImport(
 )
 
 @Serializable
+data class Tr34KeyBlockImport(
+    val CertificateAuthorityPublicKeyIdentifier: String,
+    val ImportToken: String,
+    val SigningKeyCertificate: String,
+    val WrappedKeyBlock: String,
+    val KeyBlockFormat: String? = null,
+    val RandomNonce: String? = null,
+)
+
+@Serializable
 data class ImportKeyMaterial(
     val Tr31KeyBlock: Tr31KeyBlockImport? = null,
     val KeyCryptogram: KeyCryptogramImport? = null,
+    val Tr34KeyBlock: Tr34KeyBlockImport? = null,
 )
 
 @Serializable

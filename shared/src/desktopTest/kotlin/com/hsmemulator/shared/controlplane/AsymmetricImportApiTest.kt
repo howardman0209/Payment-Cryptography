@@ -162,10 +162,10 @@ class AsymmetricImportApiTest {
     }
 
     @Test
-    fun `TR-34 parameters are rejected until implemented`() = test { client ->
+    fun `unsupported key material type is rejected`() = test { client ->
         val response = client.control(
             "GetParametersForImport",
-            """{"KeyMaterialType":"TR34_KEY_BLOCK","WrappingKeyAlgorithm":"RSA_2048"}""",
+            """{"KeyMaterialType":"ROOT_PUBLIC_KEY_CERTIFICATE","WrappingKeyAlgorithm":"RSA_2048"}""",
         )
         assertEquals(HttpStatusCode.BadRequest, response.status)
         assertEquals("ValidationException", response.json().str("__type"))

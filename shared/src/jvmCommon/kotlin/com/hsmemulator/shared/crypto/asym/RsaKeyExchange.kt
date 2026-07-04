@@ -87,12 +87,13 @@ object RsaKeyExchange {
         return writer.toString()
     }
 
-    fun publicKeyFromCertificatePem(pem: String): PublicKey {
+    fun certificateFromPem(pem: String): X509Certificate {
         CryptoBootstrap.install()
         val factory = CertificateFactory.getInstance("X.509", BouncyCastleProvider.PROVIDER_NAME)
-        val certificate = pem.byteInputStream().use { factory.generateCertificate(it) as X509Certificate }
-        return certificate.publicKey
+        return pem.byteInputStream().use { factory.generateCertificate(it) as X509Certificate }
     }
+
+    fun publicKeyFromCertificatePem(pem: String): PublicKey = certificateFromPem(pem).publicKey
 
     fun privateKeyFromPkcs8(encoded: ByteArray): PrivateKey {
         CryptoBootstrap.install()
