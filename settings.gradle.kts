@@ -24,5 +24,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "Payment Cryptography"
 include(":shared")
+include(":ui")
 include(":androidApp")
 include(":desktopApp")

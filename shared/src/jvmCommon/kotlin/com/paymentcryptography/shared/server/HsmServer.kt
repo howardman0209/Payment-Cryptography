@@ -1,5 +1,10 @@
 package com.paymentcryptography.shared.server
 
+import com.paymentcryptography.shared.CapabilitySupport
+import com.paymentcryptography.shared.EmulatorAdminError
+import com.paymentcryptography.shared.EmulatorCapabilities
+import com.paymentcryptography.shared.EmulatorCapability
+import com.paymentcryptography.shared.EmulatorStatus
 import com.paymentcryptography.shared.HealthStatus
 import com.paymentcryptography.shared.api.HsmApiException
 import com.paymentcryptography.shared.controlplane.AwsErrorJson
@@ -35,9 +40,10 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
+import java.net.InetAddress
 
 val AmzJsonContentType = ContentType("application", "x-amz-json-1.0")
 
@@ -45,6 +51,8 @@ fun Application.hsmModule(
     controlPlane: ControlPlaneRouter,
     dataPlane: DataPlaneService,
     pinService: PinService,
+    adminToken: String? = null,
+    port: Int = HsmServer.DEFAULT_PORT,
 ) {
     val provider = CryptoBootstrap.install()
 
@@ -74,6 +82,28 @@ fun Application.hsmModule(
                     aesZeroKeyKcv = CryptoBootstrap.aesZeroKeyKcv(),
                 )
             )
+        }
+
+        if (adminToken != null) {
+            route("/_emulator") {
+                get("/status") {
+                    if (!call.authorizeAdmin(adminToken)) return@get
+                    call.respond(
+                        EmulatorStatus(
+                            running = true,
+                            serviceName = "Payment Cryptography",
+                            platform = platformName(),
+                            port = port,
+                            securityProvider = provider,
+                            aesZeroKeyKcv = CryptoBootstrap.aesZeroKeyKcv(),
+                        )
+                    )
+                }
+                get("/capabilities") {
+                    if (!call.authorizeAdmin(adminToken)) return@get
+                    call.respond(EMULATOR_CAPABILITIES)
+                }
+            }
         }
 
         // AWS JSON 1.0 control plane: operation selected by X-Amz-Target.
@@ -131,6 +161,16 @@ fun Application.hsmModule(
 
 private fun ApplicationCall.keyIdentifier(): String = parameters["keyIdentifier"]!!
 
+private suspend fun ApplicationCall.authorizeAdmin(expectedToken: String): Boolean {
+    val remoteHost = request.local.remoteHost
+    val loopback = runCatching { InetAddress.getByName(remoteHost).isLoopbackAddress }.getOrDefault(false)
+    val authorized = loopback && request.headers["X-Hsm-Admin-Token"] == expectedToken
+    if (!authorized) {
+        respond(HttpStatusCode.Forbidden, EmulatorAdminError("Emulator admin access requires a loopback request and token"))
+    }
+    return authorized
+}
+
 private suspend inline fun <reified T> ApplicationCall.respondJson(response: T) {
     respondText(AwsJson.encodeToString(response), ContentType.Application.Json)
 }
@@ -148,6 +188,7 @@ class HsmServer(
     private val dataPlane: DataPlaneService,
     private val pinService: PinService,
     private val port: Int = DEFAULT_PORT,
+    private val adminToken: String? = null,
 ) {
 
     private var server: EmbeddedServer<*, *>? = null
@@ -155,7 +196,7 @@ class HsmServer(
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = port) {
-            hsmModule(controlPlane, dataPlane, pinService)
+            hsmModule(controlPlane, dataPlane, pinService, adminToken, port)
         }.also { it.start(wait = false) }
     }
 
@@ -168,3 +209,75 @@ class HsmServer(
         const val DEFAULT_PORT = 8080
     }
 }
+
+private val EMULATOR_CAPABILITIES = EmulatorCapabilities(
+    capabilities = listOf(
+        EmulatorCapability(
+            id = "control-plane",
+            title = "Key management",
+            area = "Control plane",
+            support = CapabilitySupport.SUPPORTED,
+            summary = "Create and manage keys, aliases, tags, lifecycle, and AWS-shaped errors.",
+            operations = listOf(
+                "CreateKey", "GetKey", "ListKeys", "DeleteKey", "RestoreKey",
+                "StartKeyUsage", "StopKeyUsage", "CreateAlias", "UpdateAlias", "TagResource",
+            ),
+        ),
+        EmulatorCapability(
+            id = "data-encryption",
+            title = "Data encryption",
+            area = "Data plane",
+            support = CapabilitySupport.SUPPORTED,
+            summary = "Encrypt, decrypt, and re-encrypt data with AES and TDES keys.",
+            operations = listOf("EncryptData", "DecryptData", "ReEncryptData"),
+        ),
+        EmulatorCapability(
+            id = "mac",
+            title = "Message authentication",
+            area = "Data plane",
+            support = CapabilitySupport.SUPPORTED,
+            summary = "Generate and verify ISO 9797, CMAC, and HMAC values.",
+            operations = listOf("GenerateMac", "VerifyMac"),
+        ),
+        EmulatorCapability(
+            id = "pin",
+            title = "PIN operations",
+            area = "Payment data",
+            support = CapabilitySupport.SUPPORTED,
+            summary = "Generate, verify, and translate ISO PIN blocks using IBM 3624 and Visa PVV.",
+            operations = listOf("GeneratePinData", "VerifyPinData", "TranslatePinData"),
+        ),
+        EmulatorCapability(
+            id = "card-validation",
+            title = "Card validation data",
+            area = "Payment data",
+            support = CapabilitySupport.PARTIAL,
+            summary = "Generate and verify CVV1 and CVV2 values.",
+            operations = listOf("GenerateCardValidationData", "VerifyCardValidationData"),
+            limitations = listOf("Dynamic CVV and AMEX CSC variants are not implemented."),
+        ),
+        EmulatorCapability(
+            id = "dukpt",
+            title = "DUKPT",
+            area = "Key derivation",
+            support = CapabilitySupport.SUPPORTED,
+            summary = "Derive TDES and AES transaction keys for data, MAC, and PIN operations.",
+            operations = listOf("TDES DUKPT", "AES DUKPT"),
+        ),
+        EmulatorCapability(
+            id = "key-exchange",
+            title = "Key exchange",
+            area = "Control plane",
+            support = CapabilitySupport.PARTIAL,
+            summary = "Import and export keys with TR-31, RSA KeyCryptogram, TR-34, and ECDH.",
+            operations = listOf(
+                "ImportKey", "ExportKey", "GetParametersForImport", "GetParametersForExport",
+                "GetPublicKeyCertificate",
+            ),
+            limitations = listOf(
+                "Extended-length TR-31 optional blocks are not implemented.",
+                "TR-34 certificate chains are not validated against a stored trust anchor.",
+            ),
+        ),
+    )
+)

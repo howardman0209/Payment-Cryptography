@@ -8,50 +8,34 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import com.paymentcryptography.shared.controlplane.ControlPlaneRouter
-import com.paymentcryptography.shared.controlplane.ControlPlaneService
-import com.paymentcryptography.shared.dataplane.DataPlaneService
-import com.paymentcryptography.shared.dataplane.PinService
+import com.paymentcryptography.shared.server.HsmRuntime
 import com.paymentcryptography.shared.server.HsmServer
+import com.paymentcryptography.shared.server.createEmulatorAdminToken
 import com.paymentcryptography.shared.storage.HsmKeyStore
 import com.paymentcryptography.shared.storage.createHsmDatabase
 import com.paymentcryptography.shared.vault.AndroidKeyVault
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 class HsmService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var server: HsmServer? = null
+    private var runtime: HsmRuntime? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundWithNotification()
-        if (server == null) {
+        if (runtime == null) {
             val database = createHsmDatabase(this)
             val keyStore = HsmKeyStore(database, AndroidKeyVault())
-            val s = HsmServer(
-                ControlPlaneRouter(ControlPlaneService(database, keyStore)),
-                DataPlaneService(keyStore),
-                PinService(keyStore),
-            )
-            server = s
-            scope.launch {
-                s.start()
-                _isRunning.value = true
-            }
+            runtime = HsmRuntime(database, keyStore, adminToken = adminToken).also(HsmRuntime::start)
+            _isRunning.value = true
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         _isRunning.value = false
-        val s = server
-        server = null
-        scope.launch { s?.stop() }
+        runtime?.close()
+        runtime = null
         super.onDestroy()
     }
 
@@ -78,6 +62,7 @@ class HsmService : Service() {
         private const val CHANNEL_ID = "hsm_server"
         private const val NOTIFICATION_ID = 1
 
+        val adminToken: String = createEmulatorAdminToken()
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning
     }

@@ -9,9 +9,8 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":shared"))
+    implementation(project(":ui"))
     implementation(compose.desktop.currentOs)
-    implementation(libs.compose.material3)
 }
 
 compose.desktop {
