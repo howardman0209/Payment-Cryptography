@@ -19,6 +19,10 @@ class HsmKeyStore(
 
     private val dao get() = database.paymentKeyDao()
 
+    /** Wrap/unwrap arbitrary secret bytes (e.g. an import token's private key) under the vault. */
+    fun protect(data: ByteArray): ByteArray = vault.wrap(data)
+    fun reveal(data: ByteArray): ByteArray = vault.unwrap(data)
+
     suspend fun createSymmetricKey(
         attributes: KeyAttributes,
         enabled: Boolean = true,

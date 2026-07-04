@@ -34,6 +34,7 @@ kotlin {
                 implementation(libs.ktor.serialization.kotlinx.json)
                 implementation(libs.ktor.server.status.pages)
                 implementation(libs.bouncycastle)
+                implementation(libs.bouncycastle.pkix)
                 implementation(libs.room.runtime)
                 implementation(libs.sqlite.bundled)
             }

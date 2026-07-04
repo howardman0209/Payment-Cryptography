@@ -132,7 +132,35 @@ data class Tr31KeyBlockImport(
 )
 
 @Serializable
-data class ImportKeyMaterial(val Tr31KeyBlock: Tr31KeyBlockImport? = null)
+data class KeyCryptogramImport(
+    val Exportable: Boolean,
+    val ImportToken: String,
+    val KeyAttributes: KeyAttributes,
+    val WrappedKeyCryptogram: String,
+    val WrappingSpec: String? = null,
+)
+
+@Serializable
+data class ImportKeyMaterial(
+    val Tr31KeyBlock: Tr31KeyBlockImport? = null,
+    val KeyCryptogram: KeyCryptogramImport? = null,
+)
+
+@Serializable
+data class GetParametersForImportRequest(
+    val KeyMaterialType: String,
+    val WrappingKeyAlgorithm: String,
+    val ReuseLastGeneratedToken: Boolean? = null,
+)
+
+@Serializable
+data class GetParametersForImportResponse(
+    val ImportToken: String,
+    val WrappingKeyAlgorithm: String,
+    val WrappingKeyCertificate: String,
+    val WrappingKeyCertificateChain: String,
+    val ParametersValidUntilTimestamp: Double,
+)
 
 @Serializable
 data class ImportKeyRequest(

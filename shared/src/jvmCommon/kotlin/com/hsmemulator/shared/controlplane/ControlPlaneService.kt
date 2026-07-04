@@ -4,6 +4,8 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.conflict
 import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.crypto.Kcv
+import com.hsmemulator.shared.crypto.asym.RsaKeyExchange
+import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.keyblock.AesKeyBlock
 import com.hsmemulator.shared.crypto.keyblock.KeyBlockHeader
 import com.hsmemulator.shared.crypto.keyblock.TdesKeyBlock
@@ -13,8 +15,10 @@ import com.hsmemulator.shared.model.KeyState
 import com.hsmemulator.shared.storage.AliasEntity
 import com.hsmemulator.shared.storage.HsmDatabase
 import com.hsmemulator.shared.storage.HsmKeyStore
+import com.hsmemulator.shared.storage.ImportTokenEntity
 import com.hsmemulator.shared.storage.PaymentKeyEntity
 import com.hsmemulator.shared.storage.TagEntity
+import kotlin.random.Random
 
 /** Version-agnostic unwrapped key block contents. */
 private class KeyBlockContents(val header: KeyBlockHeader, val key: ByteArray)
@@ -27,6 +31,7 @@ class ControlPlaneService(
     private val keyDao get() = database.paymentKeyDao()
     private val aliasDao get() = database.aliasDao()
     private val tagDao get() = database.tagDao()
+    private val importTokenDao get() = database.importTokenDao()
 
     // --- Keys ---
 
@@ -94,11 +99,54 @@ class ControlPlaneService(
         return ListKeysResponse(Keys = keys)
     }
 
-    // --- Import / Export (TR-31 key blocks) ---
+    // --- Asymmetric key exchange parameters (RSA KeyCryptogram) ---
+
+    suspend fun getParametersForImport(request: GetParametersForImportRequest): GetParametersForImportResponse {
+        if (request.KeyMaterialType != "KEY_CRYPTOGRAM") {
+            throw validation("Only KEY_CRYPTOGRAM key material type is supported so far; TR-34 and certificates are not implemented yet")
+        }
+        val bits = try {
+            RsaKeyExchange.bitsFor(request.WrappingKeyAlgorithm)
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid wrapping key algorithm")
+        }
+        val wrappingKeyPair = RsaKeyExchange.generateKeyPair(bits)
+        val caKeyPair = RsaKeyExchange.generateKeyPair(2048)
+        val caCertificate = RsaKeyExchange.selfSignedCertificate(caKeyPair, "HSM Emulator Import CA")
+        val wrappingCertificate = RsaKeyExchange.signedCertificate(
+            subjectPublicKey = wrappingKeyPair.public,
+            subjectCommonName = "HSM Emulator Wrapping Key",
+            issuerKeyPair = caKeyPair,
+            issuerCommonName = "HSM Emulator Import CA",
+        )
+        val token = "import-token-" + newIdentifier(24)
+        val validUntil = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
+        importTokenDao.insert(
+            ImportTokenEntity(
+                token = token,
+                keyMaterialType = request.KeyMaterialType,
+                wrappingKeyAlgorithm = request.WrappingKeyAlgorithm,
+                wrappedPrivateKey = keyStore.protect(wrappingKeyPair.private.encoded),
+                certificatePem = RsaKeyExchange.toPem(wrappingCertificate),
+                certificateChainPem = RsaKeyExchange.toPem(caCertificate),
+                validUntil = validUntil,
+            )
+        )
+        return GetParametersForImportResponse(
+            ImportToken = token,
+            WrappingKeyAlgorithm = request.WrappingKeyAlgorithm,
+            WrappingKeyCertificate = base64(RsaKeyExchange.toPem(wrappingCertificate)),
+            WrappingKeyCertificateChain = base64(RsaKeyExchange.toPem(caCertificate)),
+            ParametersValidUntilTimestamp = validUntil / 1000.0,
+        )
+    }
+
+    // --- Import / Export ---
 
     suspend fun importKey(request: ImportKeyRequest): KeyJson {
+        request.KeyMaterial.KeyCryptogram?.let { return importKeyCryptogram(it, request.Tags) }
         val tr31 = request.KeyMaterial.Tr31KeyBlock
-            ?: throw validation("Only Tr31KeyBlock import is supported by this emulator")
+            ?: throw validation("Unsupported import method; only Tr31KeyBlock and KeyCryptogram are implemented")
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val version = tr31.WrappedKeyBlock.firstOrNull()
             ?: throw validation("Empty key block")
@@ -124,6 +172,43 @@ class ControlPlaneService(
             exportable = unwrapped.header.exportability != 'N',
         )
         request.Tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
+        return entity.toKeyJson()
+    }
+
+    private suspend fun importKeyCryptogram(cryptogram: KeyCryptogramImport, tags: List<TagJson>?): KeyJson {
+        val attributes = cryptogram.KeyAttributes
+        if (!attributes.KeyAlgorithm.isSymmetric || attributes.KeyClass != KeyClass.SYMMETRIC_KEY) {
+            throw validation("KeyCryptogram import supports symmetric keys only")
+        }
+        val tokenEntity = importTokenDao.find(cryptogram.ImportToken)
+            ?: throw notFound(cryptogram.ImportToken)
+        if (tokenEntity.keyMaterialType != "KEY_CRYPTOGRAM") {
+            throw validation("Import token ${cryptogram.ImportToken} was not issued for KEY_CRYPTOGRAM")
+        }
+        if (tokenEntity.validUntil < System.currentTimeMillis()) {
+            throw validation("Import token ${cryptogram.ImportToken} has expired")
+        }
+        val wrappingSpec = cryptogram.WrappingSpec ?: "RSA_OAEP_SHA_256"
+        val privateKeyBytes = keyStore.reveal(tokenEntity.wrappedPrivateKey)
+        val material = try {
+            val privateKey = RsaKeyExchange.privateKeyFromPkcs8(privateKeyBytes)
+            RsaKeyExchange.unwrap(privateKey, cryptogram.WrappedKeyCryptogram.hexToBytes(), wrappingSpec)
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid key cryptogram")
+        } catch (e: Exception) {
+            throw validation("Key cryptogram could not be unwrapped: ${e.message}")
+        } finally {
+            privateKeyBytes.fill(0)
+        }
+        expectKeyLength(attributes.KeyAlgorithm, material.size)
+        val entity = keyStore.importSymmetricKey(
+            attributes = attributes,
+            material = material,
+            enabled = true,
+            exportable = cryptogram.Exportable,
+        )
+        material.fill(0)
+        tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
         return entity.toKeyJson()
     }
 
@@ -166,6 +251,26 @@ class ControlPlaneService(
         }
         return kek
     }
+
+    private fun expectKeyLength(algorithm: KeyAlgorithm, size: Int) {
+        val expected = when (algorithm) {
+            KeyAlgorithm.TDES_2KEY, KeyAlgorithm.AES_128 -> 16
+            KeyAlgorithm.TDES_3KEY, KeyAlgorithm.AES_192 -> 24
+            KeyAlgorithm.AES_256 -> 32
+            else -> throw validation("Unsupported key algorithm for import: $algorithm")
+        }
+        if (size != expected) {
+            throw validation("Unwrapped key is $size bytes but $algorithm expects $expected")
+        }
+    }
+
+    private fun newIdentifier(length: Int): String {
+        val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+        return buildString { repeat(length) { append(alphabet[Random.nextInt(alphabet.length)]) } }
+    }
+
+    private fun base64(value: String): String =
+        java.util.Base64.getEncoder().encodeToString(value.encodeToByteArray())
 
     // --- Aliases ---
 

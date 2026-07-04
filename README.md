@@ -148,8 +148,24 @@ the section 8.2.1 example with `KS`/`TS`/`PB` blocks
 (`D0192C0AVA1N0300KS08VM9ATS1A…`). Extended-length (>255) blocks such as `CT`
 certificate chains are not supported yet.
 
-Asymmetric exchange (TR-34 / RSA / ECDH, `GetParametersForImport`/`Export`) is
-not implemented yet.
+## Asymmetric key exchange (RSA KeyCryptogram)
+
+Initial keys (e.g. a KEK) can be imported using RSA wrap/unwrap:
+
+- `GetParametersForImport` with `KeyMaterialType: KEY_CRYPTOGRAM` and
+  `WrappingKeyAlgorithm: RSA_2048 | RSA_3072 | RSA_4096` — the emulator
+  generates an RSA wrapping key pair and a short-lived X.509 wrapping
+  certificate (signed by an emulator CA), returning an `ImportToken` and the
+  certificate/chain as base64-encoded PEM. The wrapping private key is stored
+  vault-wrapped, keyed by the import token.
+- `ImportKey` with `KeyCryptogram` — the caller wraps the key material with
+  RSA-OAEP (`RSA_OAEP_SHA_256` or `RSA_OAEP_SHA_512`) under the wrapping
+  certificate and submits the hex cryptogram plus the `ImportToken` and key
+  attributes; the emulator unwraps it with the matching private key.
+
+Verified end-to-end with OpenSSL acting as the external key-distribution host:
+a key wrapped under the returned certificate imports to a matching KCV. TR-34
+key blocks and ECDH (`DiffieHellmanTr31KeyBlock`) are not implemented yet.
 
 ## Requirements
 
