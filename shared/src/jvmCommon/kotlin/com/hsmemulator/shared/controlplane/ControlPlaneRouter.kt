@@ -21,6 +21,8 @@ class ControlPlaneRouter(private val service: ControlPlaneService) {
                 "StartKeyUsage" -> respond(KeyResponse(service.startKeyUsage(decode(body))))
                 "StopKeyUsage" -> respond(KeyResponse(service.stopKeyUsage(decode(body))))
                 "ListKeys" -> respond(service.listKeys(decode(body)))
+                "ImportKey" -> respond(KeyResponse(service.importKey(decode(body))))
+                "ExportKey" -> respond(ExportKeyResponse(service.exportKey(decode(body))))
                 "CreateAlias" -> respond(service.createAlias(decode(body)))
                 "GetAlias" -> respond(service.getAlias(decode(body)))
                 "UpdateAlias" -> respond(service.updateAlias(decode(body)))

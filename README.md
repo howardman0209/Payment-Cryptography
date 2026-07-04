@@ -122,6 +122,22 @@ X9.24-1 vector (`6AC292FAA1315B4D858AB3A3D7D5933A`), and AES DUKPT against the
 ASC X9.24-3-2017 test-vector supplement (initial key, PIN/MAC/data working keys
 for counters 1–8, plus AES-256 and cross-type TDEA derivations).
 
+## Key import / export (TR-31 / X9.143)
+
+Symmetric key exchange via TR-31 key blocks (version D, AES key derivation
+binding). Control plane operations:
+
+- `ExportKey` with `Tr31KeyBlock` — wraps a stored key under an AES KEK/KBPK
+  (usage `K0`/`K1`), returning the key block in `WrappedKey.KeyMaterial`.
+- `ImportKey` with `Tr31KeyBlock` — unwraps a key block under the KEK, deriving
+  the imported key's attributes (usage, algorithm, mode) from the block header.
+
+The version D codec is locked to the ANSI X9.143-2022 worked example (section
+8.1.2): KBEK/KBAK CMAC derivation, the authenticated ciphertext, and the full
+`D0144P0AE00E0000…` key block are reproduced byte-for-byte. Version B (TDES key
+blocks) and asymmetric exchange (TR-34 / RSA / ECDH, `GetParametersForImport`
+`/Export`) are not implemented yet.
+
 ## Requirements
 
 - Gradle runs on JDK 17–21 (`gradle.properties` points `org.gradle.java.home`

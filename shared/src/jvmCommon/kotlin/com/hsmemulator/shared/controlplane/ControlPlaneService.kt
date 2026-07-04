@@ -4,6 +4,8 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.conflict
 import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.crypto.Kcv
+import com.hsmemulator.shared.crypto.keyblock.AesKeyBlock
+import com.hsmemulator.shared.model.KeyAlgorithm
 import com.hsmemulator.shared.model.KeyClass
 import com.hsmemulator.shared.model.KeyState
 import com.hsmemulator.shared.storage.AliasEntity
@@ -85,6 +87,66 @@ class ControlPlaneService(
             .filter { request.KeyState == null || it.keyState == request.KeyState }
             .map { it.toKeySummaryJson() }
         return ListKeysResponse(Keys = keys)
+    }
+
+    // --- Import / Export (TR-31 key blocks) ---
+
+    suspend fun importKey(request: ImportKeyRequest): KeyJson {
+        val tr31 = request.KeyMaterial.Tr31KeyBlock
+            ?: throw validation("Only Tr31KeyBlock import is supported by this emulator")
+        val kek = resolveKek(tr31.WrappingKeyIdentifier)
+        val kekMaterial = keyStore.keyMaterial(kek.keyArn)
+        val unwrapped = try {
+            AesKeyBlock.unwrap(kekMaterial, tr31.WrappedKeyBlock)
+        } finally {
+            kekMaterial.fill(0)
+        }
+        val attributes = Tr31Attributes.attributes(unwrapped.header, unwrapped.key.size)
+        val entity = keyStore.importSymmetricKey(
+            attributes = attributes,
+            material = unwrapped.key,
+            enabled = request.Enabled ?: true,
+            exportable = unwrapped.header.exportability != 'N',
+        )
+        request.Tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
+        return entity.toKeyJson()
+    }
+
+    suspend fun exportKey(request: ExportKeyRequest): WrappedKeyJson {
+        val tr31 = request.KeyMaterial.Tr31KeyBlock
+            ?: throw validation("Only Tr31KeyBlock export is supported by this emulator")
+        val exportKey = resolveKey(request.ExportKeyIdentifier)
+        if (!exportKey.exportable) throw conflict("Key ${exportKey.keyArn} is not exportable")
+        val kek = resolveKek(tr31.WrappingKeyIdentifier)
+        val header = Tr31Attributes.header(exportKey.toKeyAttributes())
+        val kekMaterial = keyStore.keyMaterial(kek.keyArn)
+        val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
+        val keyBlock = try {
+            AesKeyBlock.wrap(kekMaterial, header, keyMaterial)
+        } finally {
+            kekMaterial.fill(0)
+            keyMaterial.fill(0)
+        }
+        return WrappedKeyJson(
+            WrappingKeyArn = kek.keyArn,
+            WrappedKeyMaterialFormat = "TR31_KEY_BLOCK",
+            KeyMaterial = keyBlock,
+            KeyCheckValue = exportKey.keyCheckValue,
+            KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+        )
+    }
+
+    /** The wrapping key must be an AES KEK/KBPK (K0 or K1). */
+    private suspend fun resolveKek(identifier: String): PaymentKeyEntity {
+        val kek = resolveKey(identifier)
+        val usage = kek.keyUsage.substring(5, 7)
+        if (usage != "K0" && usage != "K1") {
+            throw validation("Wrapping key ${kek.keyArn} must be a key encryption key (K0/K1)")
+        }
+        if (!KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes) {
+            throw validation("This emulator supports version D (AES) TR-31 key blocks; the wrapping key must be AES")
+        }
+        return kek
     }
 
     // --- Aliases ---

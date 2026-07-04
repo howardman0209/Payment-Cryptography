@@ -28,6 +28,29 @@ class HsmKeyStore(
             "createSymmetricKey only supports symmetric algorithms, got ${attributes.KeyAlgorithm}"
         }
         val material = KeyMaterial.generate(attributes.KeyAlgorithm)
+        return store(attributes, material, KeyOrigin.AWS_PAYMENT_CRYPTOGRAPHY, enabled, exportable)
+    }
+
+    /** Stores externally-supplied key material (e.g. imported via a TR-31 key block). */
+    suspend fun importSymmetricKey(
+        attributes: KeyAttributes,
+        material: ByteArray,
+        enabled: Boolean = true,
+        exportable: Boolean = false,
+    ): PaymentKeyEntity {
+        require(attributes.KeyAlgorithm.isSymmetric) {
+            "importSymmetricKey only supports symmetric algorithms, got ${attributes.KeyAlgorithm}"
+        }
+        return store(attributes, material, KeyOrigin.EXTERNAL, enabled, exportable)
+    }
+
+    private suspend fun store(
+        attributes: KeyAttributes,
+        material: ByteArray,
+        origin: KeyOrigin,
+        enabled: Boolean,
+        exportable: Boolean,
+    ): PaymentKeyEntity {
         val entity = PaymentKeyEntity(
             keyArn = newKeyArn(),
             keyAlgorithm = attributes.KeyAlgorithm.name,
@@ -48,7 +71,7 @@ class HsmKeyStore(
             },
             keyCheckValue = Kcv.compute(attributes.KeyAlgorithm, material),
             keyCheckValueAlgorithm = Kcv.algorithmFor(attributes.KeyAlgorithm).name,
-            keyOrigin = KeyOrigin.AWS_PAYMENT_CRYPTOGRAPHY.name,
+            keyOrigin = origin.name,
             keyState = KeyState.CREATE_COMPLETE.name,
             enabled = enabled,
             exportable = exportable,

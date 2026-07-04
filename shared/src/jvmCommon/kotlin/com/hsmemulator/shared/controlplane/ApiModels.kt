@@ -122,3 +122,46 @@ data class ListTagsForResourceResponse(val Tags: List<TagJson>, val NextToken: S
 
 @Serializable
 class EmptyResponse
+
+// --- Import / Export (TR-31) ---
+
+@Serializable
+data class Tr31KeyBlockImport(
+    val WrappingKeyIdentifier: String,
+    val WrappedKeyBlock: String,
+)
+
+@Serializable
+data class ImportKeyMaterial(val Tr31KeyBlock: Tr31KeyBlockImport? = null)
+
+@Serializable
+data class ImportKeyRequest(
+    val KeyMaterial: ImportKeyMaterial,
+    val Enabled: Boolean? = null,
+    val KeyCheckValueAlgorithm: String? = null,
+    val Tags: List<TagJson>? = null,
+)
+
+@Serializable
+data class Tr31KeyBlockExport(val WrappingKeyIdentifier: String)
+
+@Serializable
+data class ExportKeyMaterial(val Tr31KeyBlock: Tr31KeyBlockExport? = null)
+
+@Serializable
+data class ExportKeyRequest(
+    val ExportKeyIdentifier: String,
+    val KeyMaterial: ExportKeyMaterial,
+)
+
+@Serializable
+data class WrappedKeyJson(
+    val WrappingKeyArn: String,
+    val WrappedKeyMaterialFormat: String,
+    val KeyMaterial: String,
+    val KeyCheckValue: String,
+    val KeyCheckValueAlgorithm: String,
+)
+
+@Serializable
+data class ExportKeyResponse(val WrappedKey: WrappedKeyJson)
