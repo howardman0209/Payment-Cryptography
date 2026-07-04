@@ -15,12 +15,6 @@ object DukptSupport {
         return bytes
     }
 
-    fun requireTdesDerivation(derivationType: String?) {
-        if (derivationType != null && derivationType != "TDES_2KEY" && derivationType != "TDES_3KEY") {
-            throw validation("Only TDES DUKPT derivation is implemented; got $derivationType")
-        }
-    }
-
     fun dataVariant(awsVariant: String?): DukptVariant = when (awsVariant?.uppercase()) {
         null, "BIDIRECTIONAL", "REQUEST" -> DukptVariant.DATA_REQUEST
         "RESPONSE" -> DukptVariant.DATA_RESPONSE

@@ -99,20 +99,28 @@ card service code) and `CardVerificationValue2` (CVV2, service code `000`) with
 a TDES card verification key. Dynamic (dCVV), cardholder, and AMEX CSC variants
 are not implemented yet.
 
-### DUKPT (X9.24-1 TDES)
+### DUKPT
 
 A base derivation key (BDK, usage `TR31_B0_BASE_DERIVATION_KEY`) is stored; the
-per-transaction key is derived from the BDK and the Key Serial Number (KSN,
-10-byte / 20-hex, 21-bit counter). Wired into:
+per-transaction key is derived from the BDK and the Key Serial Number (KSN). The
+scheme is chosen by the BDK algorithm:
+
+- **TDES BDK → X9.24-1 TDES DUKPT**, 10-byte (20-hex) KSN, 21-bit counter.
+- **AES BDK → X9.24-3 AES DUKPT**, 12-byte (24-hex) KSN = 8-byte Initial Key ID
+  + 4-byte counter. `DukptKeyDerivationType` selects the working key type
+  (AES-128/192/256 or 2-/3-key TDES).
+
+Wired into:
 
 - `EncryptData` / `DecryptData` — `Dukpt` attributes (ECB/CBC, data variant)
 - `GenerateMac` / `VerifyMac` — `DukptCmac`, `DukptIso9797Algorithm1/3`
 - `VerifyPinData` — `DukptAttributes`
 - `TranslatePinData` — `IncomingDukptAttributes` / `OutgoingDukptAttributes`
 
-IPEK derivation is verified against the canonical X9.24-1 test vector
-(BDK `0123456789ABCDEFFEDCBA9876543210`, KSN `FFFF9876543210E00000` →
-`6AC292FAA1315B4D858AB3A3D7D5933A`). AES DUKPT (X9.24-3) is not implemented yet.
+Both engines are locked to published known-answer vectors: TDES IPEK against the
+X9.24-1 vector (`6AC292FAA1315B4D858AB3A3D7D5933A`), and AES DUKPT against the
+ASC X9.24-3-2017 test-vector supplement (initial key, PIN/MAC/data working keys
+for counters 1–8, plus AES-256 and cross-type TDEA derivations).
 
 ## Requirements
 

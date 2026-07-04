@@ -4,8 +4,6 @@ import com.hsmemulator.shared.api.HsmApiException
 import com.hsmemulator.shared.api.HsmApiException.Companion.notFoundData
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.api.HsmApiException.Companion.verificationFailed
-import com.hsmemulator.shared.crypto.dukpt.DukptVariant
-import com.hsmemulator.shared.crypto.dukpt.TdesDukpt
 import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.pin.Ibm3624
 import com.hsmemulator.shared.crypto.pin.PinBlockCipher
@@ -173,14 +171,12 @@ class PinService(private val keyStore: HsmKeyStore) {
     ): T {
         if (ksnHex != null) {
             val bdk = usableKey(keyIdentifier) { it.deriveKey }
-            val ksn = DukptSupport.ksnBytes(ksnHex)
-            DukptSupport.requireTdesDerivation(derivationType)
             return withMaterial(bdk) { bdkMaterial ->
-                val derived = TdesDukpt.deriveVariantKey(bdkMaterial, ksn, DukptVariant.PIN)
+                val derived = DukptDerivation.forPin(bdkMaterial, bdk.alg(), ksnHex, derivationType)
                 try {
-                    block(bdk, derived, KeyAlgorithm.TDES_2KEY)
+                    block(bdk, derived.material, derived.algorithm)
                 } finally {
-                    derived.fill(0)
+                    derived.material.fill(0)
                 }
             }
         }

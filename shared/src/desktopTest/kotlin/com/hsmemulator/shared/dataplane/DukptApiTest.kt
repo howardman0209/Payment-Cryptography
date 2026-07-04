@@ -165,11 +165,34 @@ class DukptApiTest {
     }
 
     @Test
-    fun `aes dukpt derivation is rejected`() = dukptTest { client ->
-        val bdk = client.createBdk()
+    fun `aes dukpt encrypt then decrypt round trip`() = dukptTest { client ->
+        // AES-128 BDK -> X9.24-3 AES DUKPT with a 12-byte (24-hex) KSN.
+        val bdk = client.createKey(
+            "AES_128", "TR31_B0_BASE_DERIVATION_KEY", """"DeriveKey":true""",
+        )
+        val aesKsn = "123456789012345600000001"
+        val plainText = "00112233445566778899AABBCCDDEEFF" // 16 bytes for AES
+
+        val encrypted = client.dataCall(keyPath(bdk, "encrypt"), """
+            {"PlainText":"$plainText",
+             "EncryptionAttributes":{"Dukpt":{"KeySerialNumber":"$aesKsn","Mode":"CBC"}}}
+        """.trimIndent()).json()
+        val cipherText = encrypted.str("CipherText")
+        assertNotEquals(plainText, cipherText)
+
+        val decrypted = client.dataCall(keyPath(bdk, "decrypt"), """
+            {"CipherText":"$cipherText",
+             "DecryptionAttributes":{"Dukpt":{"KeySerialNumber":"$aesKsn","Mode":"CBC"}}}
+        """.trimIndent()).json()
+        assertEquals(plainText, decrypted.str("PlainText"))
+    }
+
+    @Test
+    fun `wrong length ksn is rejected`() = dukptTest { client ->
+        val bdk = client.createBdk() // TDES BDK expects a 10-byte KSN
         val response = client.dataCall(keyPath(bdk, "encrypt"), """
             {"PlainText":"0011223344556677",
-             "EncryptionAttributes":{"Dukpt":{"KeySerialNumber":"$ksn","DukptKeyDerivationType":"AES_128"}}}
+             "EncryptionAttributes":{"Dukpt":{"KeySerialNumber":"1234567890123456"}}}
         """.trimIndent())
         assertEquals(HttpStatusCode.BadRequest, response.status)
         assertEquals("ValidationException", response.json().str("__type"))

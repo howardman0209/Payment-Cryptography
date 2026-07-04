@@ -7,7 +7,6 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.verificationFailed
 import com.hsmemulator.shared.crypto.MacCalculator
 import com.hsmemulator.shared.crypto.SymmetricCipher
 import com.hsmemulator.shared.crypto.card.Cvv
-import com.hsmemulator.shared.crypto.dukpt.TdesDukpt
 import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.toHexUpper
 import com.hsmemulator.shared.model.KeyAlgorithm
@@ -67,21 +66,20 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
         encrypt: Boolean,
     ): Pair<PaymentKeyEntity, String> {
         val bdk = usableKey(keyIdentifier) { it.deriveKey }
-        val ksn = DukptSupport.ksnBytes(dukpt.KeySerialNumber)
-        DukptSupport.requireTdesDerivation(dukpt.DukptKeyDerivationType)
-        val variant = DukptSupport.dataVariant(dukpt.DukptKeyVariant)
         val mode = (dukpt.Mode ?: "CBC").also {
             if (it != "ECB" && it != "CBC") throw validation("DUKPT Mode must be ECB or CBC")
         }
         val iv = dukpt.InitializationVector?.hexToBytes()
         val result = withKeyMaterial(bdk) { bdkMaterial ->
-            val derived = TdesDukpt.deriveVariantKey(bdkMaterial, ksn, variant)
+            val derived = DukptDerivation.forData(
+                bdkMaterial, bdk.algorithm(), dukpt.KeySerialNumber, dukpt.DukptKeyDerivationType, dukpt.DukptKeyVariant,
+            )
             try {
                 val data = dataHex.hexToBytes()
-                if (encrypt) SymmetricCipher.encrypt(KeyAlgorithm.TDES_2KEY, derived, mode, iv, data)
-                else SymmetricCipher.decrypt(KeyAlgorithm.TDES_2KEY, derived, mode, iv, data)
+                if (encrypt) SymmetricCipher.encrypt(derived.algorithm, derived.material, mode, iv, data)
+                else SymmetricCipher.decrypt(derived.algorithm, derived.material, mode, iv, data)
             } finally {
-                derived.fill(0)
+                derived.material.fill(0)
             }
         }
         return bdk to result.toHexUpper()
@@ -186,15 +184,14 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
                 attributes.DukptIso9797Algorithm1 != null -> "ISO9797_ALGORITHM1"
                 else -> "ISO9797_ALGORITHM3"
             }
-            val ksn = DukptSupport.ksnBytes(dukpt.KeySerialNumber)
-            DukptSupport.requireTdesDerivation(dukpt.DukptDerivationType)
-            val variant = DukptSupport.macVariant(dukpt.DukptKeyVariant)
             withKeyMaterial(key) { bdk ->
-                val derived = TdesDukpt.deriveVariantKey(bdk, ksn, variant)
+                val derived = DukptDerivation.forMac(
+                    bdk, key.algorithm(), dukpt.KeySerialNumber, dukpt.DukptDerivationType, dukpt.DukptKeyVariant,
+                )
                 try {
-                    MacCalculator.calculate(algorithm, KeyAlgorithm.TDES_2KEY, derived, message)
+                    MacCalculator.calculate(algorithm, derived.algorithm, derived.material, message)
                 } finally {
-                    derived.fill(0)
+                    derived.material.fill(0)
                 }
             }
         } else {
