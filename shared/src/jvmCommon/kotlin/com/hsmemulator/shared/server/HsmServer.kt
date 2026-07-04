@@ -9,11 +9,13 @@ import com.hsmemulator.shared.crypto.CryptoBootstrap
 import com.hsmemulator.shared.dataplane.DataPlaneService
 import com.hsmemulator.shared.dataplane.DecryptDataRequest
 import com.hsmemulator.shared.dataplane.EncryptDataRequest
+import com.hsmemulator.shared.dataplane.GenerateCardValidationDataRequest
 import com.hsmemulator.shared.dataplane.GenerateMacRequest
 import com.hsmemulator.shared.dataplane.GeneratePinDataRequest
 import com.hsmemulator.shared.dataplane.PinService
 import com.hsmemulator.shared.dataplane.ReEncryptDataRequest
 import com.hsmemulator.shared.dataplane.TranslatePinDataRequest
+import com.hsmemulator.shared.dataplane.VerifyCardValidationDataRequest
 import com.hsmemulator.shared.dataplane.VerifyMacRequest
 import com.hsmemulator.shared.dataplane.VerifyPinDataRequest
 import com.hsmemulator.shared.platformName
@@ -115,6 +117,14 @@ fun Application.hsmModule(
         post("/pindata/translate") {
             val request = AwsJson.decodeFromString<TranslatePinDataRequest>(call.receiveText())
             call.respondJson(pinService.translatePinData(request))
+        }
+        post("/cardvalidationdata/generate") {
+            val request = AwsJson.decodeFromString<GenerateCardValidationDataRequest>(call.receiveText())
+            call.respondJson(dataPlane.generateCardValidationData(request))
+        }
+        post("/cardvalidationdata/verify") {
+            val request = AwsJson.decodeFromString<VerifyCardValidationDataRequest>(call.receiveText())
+            call.respondJson(dataPlane.verifyCardValidationData(request))
         }
     }
 }

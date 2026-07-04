@@ -6,6 +6,7 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.api.HsmApiException.Companion.verificationFailed
 import com.hsmemulator.shared.crypto.MacCalculator
 import com.hsmemulator.shared.crypto.SymmetricCipher
+import com.hsmemulator.shared.crypto.card.Cvv
 import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.toHexUpper
 import com.hsmemulator.shared.model.KeyAlgorithm
@@ -83,7 +84,52 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
         return VerifyMacResponse(key.keyArn, key.keyCheckValue)
     }
 
+    suspend fun generateCardValidationData(request: GenerateCardValidationDataRequest): GenerateCardValidationDataResponse {
+        val key = usableKey(request.KeyIdentifier) { it.generate }
+        val length = request.ValidationDataLength ?: 3
+        val validationData = computeCvv(key, request.GenerationAttributes.toCvvInputs(), request.PrimaryAccountNumber, length)
+        return GenerateCardValidationDataResponse(key.keyArn, key.keyCheckValue, validationData)
+    }
+
+    suspend fun verifyCardValidationData(request: VerifyCardValidationDataRequest): VerifyCardValidationDataResponse {
+        val key = usableKey(request.KeyIdentifier) { it.verify }
+        val expected = computeCvv(
+            key,
+            request.VerificationAttributes.toCvvInputs(),
+            request.PrimaryAccountNumber,
+            request.ValidationData.length,
+        )
+        if (!MessageDigest.isEqual(expected.encodeToByteArray(), request.ValidationData.encodeToByteArray())) {
+            throw verificationFailed("Card validation data verification failed")
+        }
+        return VerifyCardValidationDataResponse(key.keyArn, key.keyCheckValue)
+    }
+
     // --- Helpers ---
+
+    /** CVV/CVV2 share one algorithm; CVV2 uses a service code of "000". */
+    private data class CvvInputs(val expiryDate: String, val serviceCode: String)
+
+    private fun CardGenerationAttributes.toCvvInputs(): CvvInputs = when {
+        CardVerificationValue1 != null -> CvvInputs(CardVerificationValue1.CardExpiryDate, CardVerificationValue1.ServiceCode)
+        CardVerificationValue2 != null -> CvvInputs(CardVerificationValue2.CardExpiryDate, "000")
+        else -> throw validation("Only CardVerificationValue1/CardVerificationValue2 generation is supported")
+    }
+
+    private fun CardVerificationAttributes.toCvvInputs(): CvvInputs = when {
+        CardVerificationValue1 != null -> CvvInputs(CardVerificationValue1.CardExpiryDate, CardVerificationValue1.ServiceCode)
+        CardVerificationValue2 != null -> CvvInputs(CardVerificationValue2.CardExpiryDate, "000")
+        else -> throw validation("Only CardVerificationValue1/CardVerificationValue2 verification is supported")
+    }
+
+    private suspend fun computeCvv(
+        key: PaymentKeyEntity,
+        inputs: CvvInputs,
+        pan: String,
+        length: Int,
+    ): String = withKeyMaterial(key) { material ->
+        Cvv.generate(material, key.algorithm(), pan, inputs.expiryDate, inputs.serviceCode, length)
+    }
 
     private suspend fun computeMac(
         key: PaymentKeyEntity,

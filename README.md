@@ -89,6 +89,16 @@ until implemented. Data plane errors follow AWS status codes
 PIN block formats: ISO 0, 1, 3 (TDES PEK) and ISO 4 (AES PEK, two-pass with PAN
 diffusion). DUKPT, ECDH, and wrapped-key PIN flows are not implemented yet.
 
+### Card validation data (CVV/CVV2)
+
+- `POST /cardvalidationdata/generate` — `GenerateCardValidationData`
+- `POST /cardvalidationdata/verify` — `VerifyCardValidationData`
+
+Supports the Visa CVV algorithm for `CardVerificationValue1` (CVV, uses the
+card service code) and `CardVerificationValue2` (CVV2, service code `000`) with
+a TDES card verification key. Dynamic (dCVV), cardholder, and AMEX CSC variants
+are not implemented yet.
+
 ## Requirements
 
 - Gradle runs on JDK 17–21 (`gradle.properties` points `org.gradle.java.home`
