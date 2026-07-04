@@ -1,7 +1,7 @@
 package com.paymentcryptography.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,23 +13,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.paymentcryptography.shared.CapabilitySupport
 import com.paymentcryptography.shared.EmulatorCapability
@@ -68,12 +72,13 @@ fun PaymentCryptographyApp(
     }
 
     MaterialTheme {
-        Surface(Modifier.fillMaxSize()) {
-            Column {
-                AppHeader(serverRunning)
-                HorizontalDivider()
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    if (maxWidth >= 760.dp) {
+        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val compact = maxWidth < 760.dp
+                Column {
+                    AppHeader(serverRunning, compact)
+                    HorizontalDivider()
+                    if (!compact) {
                         Row(Modifier.fillMaxSize()) {
                             DestinationRail(destination, onSelect = { destination = it })
                             VerticalDivider(Modifier.fillMaxHeight())
@@ -85,13 +90,12 @@ fun PaymentCryptographyApp(
                                 overviewState = overviewState,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
                                 onNavigate = { destination = it },
+                                compact = false,
                                 modifier = Modifier.weight(1f),
                             )
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
-                            CompactDestinationBar(destination, onSelect = { destination = it })
-                            HorizontalDivider()
                             DestinationContent(
                                 destination = destination,
                                 environment = environment,
@@ -100,8 +104,11 @@ fun PaymentCryptographyApp(
                                 overviewState = overviewState,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
                                 onNavigate = { destination = it },
+                                compact = true,
                                 modifier = Modifier.weight(1f),
                             )
+                            HorizontalDivider()
+                            CompactDestinationBar(destination, onSelect = { destination = it })
                         }
                     }
                 }
@@ -111,22 +118,41 @@ fun PaymentCryptographyApp(
 }
 
 @Composable
-private fun AppHeader(serverRunning: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Payment Cryptography", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text("AWS-compatible emulator and learning workbench", style = MaterialTheme.typography.bodySmall)
-        }
-        StatusBadge(if (serverRunning) "Server running" else "Server stopped", serverRunning)
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surfaceVariant,
+private fun AppHeader(serverRunning: Boolean, compact: Boolean) {
+    if (compact) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Sensitive data masked", Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Payment Cryptography",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                StatusBadge(if (serverRunning) "Running" else "Stopped", serverRunning)
+            }
+            Text("AWS-compatible emulator and learning workbench", style = MaterialTheme.typography.bodySmall)
+            Text("Sensitive data masked", style = MaterialTheme.typography.labelSmall)
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Payment Cryptography", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("AWS-compatible emulator and learning workbench", style = MaterialTheme.typography.bodySmall)
+            }
+            StatusBadge(if (serverRunning) "Server running" else "Server stopped", serverRunning)
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Text("Sensitive data masked", Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
         }
     }
 }
@@ -149,15 +175,56 @@ private fun DestinationRail(selected: AppDestination, onSelect: (AppDestination)
 
 @Composable
 private fun CompactDestinationBar(selected: AppDestination, onSelect: (AppDestination) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        AppDestination.entries.forEach { destination ->
-            if (destination == selected) {
-                Button(onClick = { onSelect(destination) }) { Text(destination.title) }
-            } else {
-                TextButton(onClick = { onSelect(destination) }) { Text(destination.title) }
+    val primaryDestinations = listOf(
+        AppDestination.OVERVIEW,
+        AppDestination.KEYS,
+        AppDestination.OPERATIONS,
+        AppDestination.REQUEST_LOG,
+    )
+    val secondaryDestinations = listOf(
+        AppDestination.KEY_EXCHANGE,
+        AppDestination.LEARN,
+        AppDestination.SETTINGS,
+    )
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    NavigationBar {
+        primaryDestinations.forEach { destination ->
+            NavigationBarItem(
+                selected = destination == selected,
+                onClick = { onSelect(destination) },
+                icon = { Text(destination.shortLabel, fontWeight = FontWeight.Bold) },
+                label = { Text(destination.compactLabel) },
+            )
+        }
+        Box(Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.fillMaxWidth().clickable { menuExpanded = true }.padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = if (selected in secondaryDestinations) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                ) {
+                    Text("•••", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontWeight = FontWeight.Bold)
+                }
+                Text("More", style = MaterialTheme.typography.labelMedium)
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                secondaryDestinations.forEach { destination ->
+                    DropdownMenuItem(
+                        text = { Text(destination.title) },
+                        onClick = {
+                            menuExpanded = false
+                            onSelect(destination)
+                        },
+                    )
+                }
             }
         }
     }
@@ -172,6 +239,7 @@ private fun DestinationContent(
     overviewState: OverviewUiState,
     onRefresh: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
@@ -183,6 +251,7 @@ private fun DestinationContent(
                 state = overviewState,
                 onRefresh = onRefresh,
                 onNavigate = onNavigate,
+                compact = compact,
             )
             else -> PlaceholderScreen(destination)
         }
@@ -197,10 +266,11 @@ private fun OverviewScreen(
     state: OverviewUiState,
     onRefresh: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
+    compact: Boolean,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(24.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(if (compact) 16.dp else 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
@@ -229,11 +299,7 @@ private fun OverviewScreen(
         }
         if (state.status != null) {
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MetricCard("Keys", state.keyCount.toString(), "Managed through AWS ListKeys", Modifier.weight(1f))
-                    MetricCard("Provider", state.status.securityProvider, "Crypto implementation", Modifier.weight(1f))
-                    MetricCard("AES KCV", state.status.aesZeroKeyKcv, "Zero-key self-test", Modifier.weight(1f))
-                }
+                Metrics(state, compact)
             }
         }
         item {
@@ -243,10 +309,27 @@ private fun OverviewScreen(
             CapabilityCard(capability)
         }
         item {
-            QuickStarts(onNavigate)
+            QuickStarts(onNavigate, compact)
         }
         item {
             LearningNotice()
+        }
+    }
+}
+
+@Composable
+private fun Metrics(state: OverviewUiState, compact: Boolean) {
+    if (compact) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricCard("Keys", state.keyCount.toString(), "Managed through AWS ListKeys", Modifier.fillMaxWidth())
+            MetricCard("Provider", state.status?.securityProvider.orEmpty(), "Crypto implementation", Modifier.fillMaxWidth())
+            MetricCard("AES KCV", state.status?.aesZeroKeyKcv.orEmpty(), "Zero-key self-test", Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricCard("Keys", state.keyCount.toString(), "Managed through AWS ListKeys", Modifier.weight(1f))
+            MetricCard("Provider", state.status?.securityProvider.orEmpty(), "Crypto implementation", Modifier.weight(1f))
+            MetricCard("AES KCV", state.status?.aesZeroKeyKcv.orEmpty(), "Zero-key self-test", Modifier.weight(1f))
         }
     }
 }
@@ -339,15 +422,32 @@ private fun StatusBadge(label: String, positive: Boolean) {
 }
 
 @Composable
-private fun QuickStarts(onNavigate: (AppDestination) -> Unit) {
+private fun QuickStarts(onNavigate: (AppDestination) -> Unit, compact: Boolean) {
     ElevatedCard {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Quick starts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text("The workflow destinations are scaffolded now and become interactive in later M8 slices.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onNavigate(AppDestination.KEYS) }) { Text("Create an AES key") }
-                OutlinedButton(onClick = { onNavigate(AppDestination.OPERATIONS) }) { Text("Encrypt sample data") }
-                OutlinedButton(onClick = { onNavigate(AppDestination.KEY_EXCHANGE) }) { Text("Inspect TR-31") }
+            if (compact) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onNavigate(AppDestination.KEYS) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Create an AES key") }
+                    OutlinedButton(
+                        onClick = { onNavigate(AppDestination.OPERATIONS) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Encrypt sample data") }
+                    OutlinedButton(
+                        onClick = { onNavigate(AppDestination.KEY_EXCHANGE) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Inspect TR-31") }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onNavigate(AppDestination.KEYS) }) { Text("Create an AES key") }
+                    OutlinedButton(onClick = { onNavigate(AppDestination.OPERATIONS) }) { Text("Encrypt sample data") }
+                    OutlinedButton(onClick = { onNavigate(AppDestination.KEY_EXCHANGE) }) { Text("Inspect TR-31") }
+                }
             }
         }
     }
