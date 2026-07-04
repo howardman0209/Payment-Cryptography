@@ -2,6 +2,7 @@ package com.hsmemulator.shared.storage
 
 import com.hsmemulator.shared.crypto.Kcv
 import com.hsmemulator.shared.crypto.KeyMaterial
+import com.hsmemulator.shared.crypto.asym.EccKeyExchange
 import com.hsmemulator.shared.model.KeyAttributes
 import com.hsmemulator.shared.model.KeyOrigin
 import com.hsmemulator.shared.model.KeyState
@@ -35,6 +36,27 @@ class HsmKeyStore(
         return store(attributes, material, KeyOrigin.AWS_PAYMENT_CRYPTOGRAPHY, enabled, exportable)
     }
 
+    /** Generates and stores an ECC key pair (private key vault-wrapped, public key stored). */
+    suspend fun createEccKeyPair(
+        attributes: KeyAttributes,
+        enabled: Boolean = true,
+        exportable: Boolean = false,
+    ): PaymentKeyEntity {
+        require(attributes.KeyAlgorithm.isEcc) {
+            "createEccKeyPair only supports ECC algorithms, got ${attributes.KeyAlgorithm}"
+        }
+        val keyPair = EccKeyExchange.generateKeyPair(attributes.KeyAlgorithm)
+        val publicKey = keyPair.public.encoded
+        val entity = baseEntity(attributes, KeyOrigin.AWS_PAYMENT_CRYPTOGRAPHY, enabled, exportable).copy(
+            keyCheckValue = publicKeyKcv(publicKey),
+            keyCheckValueAlgorithm = "SHA_1",
+            wrappedKeyMaterial = vault.wrap(keyPair.private.encoded),
+            publicKeyMaterial = publicKey,
+        )
+        dao.insert(entity)
+        return entity
+    }
+
     /** Stores externally-supplied key material (e.g. imported via a TR-31 key block). */
     suspend fun importSymmetricKey(
         attributes: KeyAttributes,
@@ -55,39 +77,55 @@ class HsmKeyStore(
         enabled: Boolean,
         exportable: Boolean,
     ): PaymentKeyEntity {
-        val entity = PaymentKeyEntity(
-            keyArn = newKeyArn(),
-            keyAlgorithm = attributes.KeyAlgorithm.name,
-            keyClass = attributes.KeyClass.name,
-            keyUsage = attributes.KeyUsage.name,
-            modesOfUse = attributes.KeyModesOfUse.let {
-                ModesOfUseColumns(
-                    encrypt = it.Encrypt,
-                    decrypt = it.Decrypt,
-                    wrap = it.Wrap,
-                    unwrap = it.Unwrap,
-                    generate = it.Generate,
-                    sign = it.Sign,
-                    verify = it.Verify,
-                    deriveKey = it.DeriveKey,
-                    noRestrictions = it.NoRestrictions,
-                )
-            },
+        val entity = baseEntity(attributes, origin, enabled, exportable).copy(
             keyCheckValue = Kcv.compute(attributes.KeyAlgorithm, material),
             keyCheckValueAlgorithm = Kcv.algorithmFor(attributes.KeyAlgorithm).name,
-            keyOrigin = origin.name,
-            keyState = KeyState.CREATE_COMPLETE.name,
-            enabled = enabled,
-            exportable = exportable,
-            createTimestamp = System.currentTimeMillis(),
-            deletePendingTimestamp = null,
             wrappedKeyMaterial = vault.wrap(material),
-            publicKeyMaterial = null,
         )
         material.fill(0)
         dao.insert(entity)
         return entity
     }
+
+    private fun baseEntity(
+        attributes: KeyAttributes,
+        origin: KeyOrigin,
+        enabled: Boolean,
+        exportable: Boolean,
+    ): PaymentKeyEntity = PaymentKeyEntity(
+        keyArn = newKeyArn(),
+        keyAlgorithm = attributes.KeyAlgorithm.name,
+        keyClass = attributes.KeyClass.name,
+        keyUsage = attributes.KeyUsage.name,
+        modesOfUse = attributes.KeyModesOfUse.let {
+            ModesOfUseColumns(
+                encrypt = it.Encrypt,
+                decrypt = it.Decrypt,
+                wrap = it.Wrap,
+                unwrap = it.Unwrap,
+                generate = it.Generate,
+                sign = it.Sign,
+                verify = it.Verify,
+                deriveKey = it.DeriveKey,
+                noRestrictions = it.NoRestrictions,
+            )
+        },
+        keyCheckValue = "",
+        keyCheckValueAlgorithm = "",
+        keyOrigin = origin.name,
+        keyState = KeyState.CREATE_COMPLETE.name,
+        enabled = enabled,
+        exportable = exportable,
+        createTimestamp = System.currentTimeMillis(),
+        deletePendingTimestamp = null,
+        wrappedKeyMaterial = ByteArray(0),
+        publicKeyMaterial = null,
+    )
+
+    /** A public-key KCV: the leftmost 3 bytes of SHA-1 over the SubjectPublicKeyInfo. */
+    private fun publicKeyKcv(spki: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-1").digest(spki)
+            .copyOf(3).joinToString("") { "%02X".format(it) }
 
     suspend fun getKey(arn: String): PaymentKeyEntity? = dao.findByArn(arn)
 

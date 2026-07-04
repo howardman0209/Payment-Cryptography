@@ -4,6 +4,7 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.conflict
 import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.crypto.Kcv
+import com.hsmemulator.shared.crypto.asym.EccKeyExchange
 import com.hsmemulator.shared.crypto.asym.RsaKeyExchange
 import com.hsmemulator.shared.crypto.asym.Tr34KeyToken
 import com.hsmemulator.shared.crypto.hexToBytes
@@ -13,6 +14,7 @@ import com.hsmemulator.shared.crypto.keyblock.TdesKeyBlock
 import com.hsmemulator.shared.model.KeyAlgorithm
 import com.hsmemulator.shared.model.KeyClass
 import com.hsmemulator.shared.model.KeyState
+import com.hsmemulator.shared.model.KeyUsage
 import com.hsmemulator.shared.storage.AliasEntity
 import com.hsmemulator.shared.storage.HsmDatabase
 import com.hsmemulator.shared.storage.HsmKeyStore
@@ -38,25 +40,50 @@ class ControlPlaneService(
 
     suspend fun createKey(request: CreateKeyRequest): KeyJson {
         val attributes = request.KeyAttributes
-        if (!attributes.KeyAlgorithm.isSymmetric || attributes.KeyClass != KeyClass.SYMMETRIC_KEY) {
-            throw validation(
-                "Only symmetric keys are supported by this emulator; " +
-                    "got ${attributes.KeyClass}/${attributes.KeyAlgorithm}"
+        val entity = when {
+            attributes.KeyAlgorithm.isSymmetric && attributes.KeyClass == KeyClass.SYMMETRIC_KEY -> {
+                request.KeyCheckValueAlgorithm?.let {
+                    val expected = Kcv.algorithmFor(attributes.KeyAlgorithm).name
+                    if (it != expected) {
+                        throw validation("KeyCheckValueAlgorithm $it is not valid for ${attributes.KeyAlgorithm}")
+                    }
+                }
+                keyStore.createSymmetricKey(attributes, request.Enabled ?: true, request.Exportable)
+            }
+            attributes.KeyAlgorithm.isEcc && attributes.KeyClass == KeyClass.ASYMMETRIC_KEY_PAIR -> {
+                if (attributes.KeyUsage != KeyUsage.TR31_K3_ASYMMETRIC_KEY_FOR_KEY_AGREEMENT) {
+                    throw validation("ECC key pairs are only supported for K3 key agreement in this emulator")
+                }
+                keyStore.createEccKeyPair(attributes, request.Enabled ?: true, request.Exportable)
+            }
+            else -> throw validation(
+                "Unsupported key: ${attributes.KeyClass}/${attributes.KeyAlgorithm}; " +
+                    "symmetric keys and ECC K3 key pairs are supported"
             )
         }
-        request.KeyCheckValueAlgorithm?.let {
-            val expected = Kcv.algorithmFor(attributes.KeyAlgorithm).name
-            if (it != expected) {
-                throw validation("KeyCheckValueAlgorithm $it is not valid for ${attributes.KeyAlgorithm}")
-            }
-        }
-        val entity = keyStore.createSymmetricKey(
-            attributes = attributes,
-            enabled = request.Enabled ?: true,
-            exportable = request.Exportable,
-        )
         request.Tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
         return entity.toKeyJson()
+    }
+
+    suspend fun getPublicKeyCertificate(request: KeyIdentifierRequest): GetPublicKeyCertificateResponse {
+        val entity = resolveKey(request.KeyIdentifier)
+        val publicKey = entity.publicKeyMaterial
+            ?: throw validation("Key ${entity.keyArn} is not an asymmetric key pair")
+        val privateBytes = keyStore.reveal(entity.wrappedKeyMaterial)
+        val certificate = try {
+            val keyPair = java.security.KeyPair(
+                EccKeyExchange.publicKeyFromSpki(publicKey),
+                EccKeyExchange.privateKeyFromPkcs8(privateBytes),
+            )
+            EccKeyExchange.selfSignedCertificate(keyPair, "HSM Emulator ECC Key")
+        } finally {
+            privateBytes.fill(0)
+        }
+        val pem = RsaKeyExchange.toPem(certificate)
+        return GetPublicKeyCertificateResponse(
+            KeyCertificate = base64(pem),
+            KeyCertificateChain = base64(pem),
+        )
     }
 
     suspend fun getKey(request: KeyIdentifierRequest): KeyJson =
@@ -150,8 +177,9 @@ class ControlPlaneService(
     suspend fun importKey(request: ImportKeyRequest): KeyJson {
         request.KeyMaterial.KeyCryptogram?.let { return importKeyCryptogram(it, request.Tags) }
         request.KeyMaterial.Tr34KeyBlock?.let { return importTr34KeyBlock(it, request.Tags) }
+        request.KeyMaterial.DiffieHellmanTr31KeyBlock?.let { return importDiffieHellman(it, request.Tags) }
         val tr31 = request.KeyMaterial.Tr31KeyBlock
-            ?: throw validation("Unsupported import method; Tr31KeyBlock, KeyCryptogram and Tr34KeyBlock are implemented")
+            ?: throw validation("Unsupported import method; Tr31KeyBlock, KeyCryptogram, Tr34KeyBlock and DiffieHellmanTr31KeyBlock are implemented")
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val version = tr31.WrappedKeyBlock.firstOrNull()
             ?: throw validation("Empty key block")
@@ -248,6 +276,57 @@ class ControlPlaneService(
             exportable = header.exportability != 'N',
         )
         imported.key.fill(0)
+        tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
+        return entity.toKeyJson()
+    }
+
+    private suspend fun importDiffieHellman(dh: DiffieHellmanTr31KeyBlockImport, tags: List<TagJson>?): KeyJson {
+        val eccKey = resolveKey(dh.PrivateKeyIdentifier)
+        if (!KeyAlgorithm.valueOf(eccKey.keyAlgorithm).isEcc || eccKey.publicKeyMaterial == null) {
+            throw validation("PrivateKeyIdentifier ${eccKey.keyArn} is not an ECC key pair")
+        }
+        val sharedInfo = (dh.DerivationData.SharedInformation
+            ?: throw validation("SharedInformation is required")).hexToBytes()
+        val senderPublic = EccKeyExchange.publicKeyFromCertificatePem(decodeBase64(dh.PublicKeyCertificate))
+        val kbpkLength = EccKeyExchange.deriveKeyLength(dh.DeriveKeyAlgorithm)
+
+        val privateBytes = keyStore.reveal(eccKey.wrappedKeyMaterial)
+        val kbpk = try {
+            val privateKey = EccKeyExchange.privateKeyFromPkcs8(privateBytes)
+            val sharedSecret = EccKeyExchange.sharedSecret(privateKey, senderPublic)
+            EccKeyExchange.deriveKey(
+                sharedSecret, sharedInfo, dh.KeyDerivationFunction, dh.KeyDerivationHashAlgorithm, kbpkLength,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid ECDH parameters")
+        } catch (e: Exception) {
+            throw validation("ECDH key derivation failed: ${e.message}")
+        } finally {
+            privateBytes.fill(0)
+        }
+
+        val version = dh.WrappedKeyBlock.firstOrNull()
+            ?: throw validation("Empty key block")
+        val unwrapped = try {
+            when (version) {
+                AesKeyBlock.VERSION_ID -> AesKeyBlock.unwrap(kbpk, dh.WrappedKeyBlock)
+                    .let { KeyBlockContents(it.header, it.key) }
+                TdesKeyBlock.VERSION_ID -> TdesKeyBlock.unwrap(kbpk, dh.WrappedKeyBlock)
+                    .let { KeyBlockContents(it.header, it.key) }
+                else -> throw validation("Unsupported key block version '$version'")
+            }
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Key block could not be unwrapped")
+        } finally {
+            kbpk.fill(0)
+        }
+        val attributes = Tr31Attributes.attributes(unwrapped.header, unwrapped.key.size)
+        val entity = keyStore.importSymmetricKey(
+            attributes = attributes,
+            material = unwrapped.key,
+            enabled = true,
+            exportable = unwrapped.header.exportability != 'N',
+        )
         tags?.forEach { tagDao.upsert(TagEntity(entity.keyArn, it.Key, it.Value)) }
         return entity.toKeyJson()
     }

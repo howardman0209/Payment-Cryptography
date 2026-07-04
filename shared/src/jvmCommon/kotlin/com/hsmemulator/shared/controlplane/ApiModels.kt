@@ -151,10 +151,32 @@ data class Tr34KeyBlockImport(
 )
 
 @Serializable
+data class DiffieHellmanDerivationData(val SharedInformation: String? = null)
+
+@Serializable
+data class DiffieHellmanTr31KeyBlockImport(
+    val CertificateAuthorityPublicKeyIdentifier: String,
+    val PrivateKeyIdentifier: String,
+    val PublicKeyCertificate: String,
+    val DeriveKeyAlgorithm: String,
+    val KeyDerivationFunction: String,
+    val KeyDerivationHashAlgorithm: String,
+    val DerivationData: DiffieHellmanDerivationData,
+    val WrappedKeyBlock: String,
+)
+
+@Serializable
 data class ImportKeyMaterial(
     val Tr31KeyBlock: Tr31KeyBlockImport? = null,
     val KeyCryptogram: KeyCryptogramImport? = null,
     val Tr34KeyBlock: Tr34KeyBlockImport? = null,
+    val DiffieHellmanTr31KeyBlock: DiffieHellmanTr31KeyBlockImport? = null,
+)
+
+@Serializable
+data class GetPublicKeyCertificateResponse(
+    val KeyCertificate: String,
+    val KeyCertificateChain: String,
 )
 
 @Serializable

@@ -185,8 +185,27 @@ The CMS structures use BouncyCastle. The import is verified by a full round trip
 (the test acts as the KDH, building a spec-structured token) covering signature
 verification, nonce checks, and envelope decryption. Byte-level interop against
 the TR-34 Annex B sample token is not yet asserted; certificate-chain validation
-to a pre-imported CA and ECDH (`DiffieHellmanTr31KeyBlock`) are not implemented
-yet.
+to a pre-imported CA is not enforced (the signature is verified directly against
+the supplied signing certificate).
+
+### ECDH (DiffieHellmanTr31KeyBlock)
+
+Working keys can be imported using ECDH key agreement, where the TR-31 wrapping
+key (KBPK) is derived from a shared secret:
+
+- `CreateKey` with an `ECC_NIST_P256 | P384 | P521` key pair (usage `K3`) —
+  generates and stores the EC key pair (private key vault-wrapped).
+- `GetPublicKeyCertificate` — returns the EC public key as a self-signed
+  certificate (base64 PEM) so the other party can run ECDH.
+- `ImportKey` with `DiffieHellmanTr31KeyBlock` — the emulator computes the ECDH
+  shared secret from its private key and the sender's `PublicKeyCertificate`,
+  derives the KBPK with the concatenation KDF (`ANSI_X963` or `NIST_SP800`,
+  SHA-256/384/512, over `SharedInformation`), and unwraps the TR-31
+  `WrappedKeyBlock` with the derived key.
+
+The KDF is locked to the NIST CAVP ANS X9.63 known-answer vector
+(`96C05619…` → `443024C3DAE66B95E6F5670601558F71`) and verified end-to-end by a
+round trip where the test derives the same KBPK and wraps a working key.
 
 ## Requirements
 

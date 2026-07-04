@@ -17,6 +17,9 @@ enum class KeyAlgorithm {
 
     val isAes: Boolean
         get() = this in listOf(AES_128, AES_192, AES_256)
+
+    val isEcc: Boolean
+        get() = this in listOf(ECC_NIST_P256, ECC_NIST_P384, ECC_NIST_P521)
 }
 
 @Serializable
