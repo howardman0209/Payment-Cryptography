@@ -79,6 +79,16 @@ DUKPT, EMV, and asymmetric attributes are rejected with `ValidationException`
 until implemented. Data plane errors follow AWS status codes
 (`ResourceNotFoundException` → 404, `VerificationFailedException` → 400).
 
+### PIN operations
+
+- `POST /pindata/generate` — `GeneratePinData`: IBM 3624 (natural / random /
+  from-offset / offset) and Visa PVV generation
+- `POST /pindata/verify` — `VerifyPinData`: IBM 3624 offset and Visa PVV
+- `POST /pindata/translate` — `TranslatePinData` between ISO 9564 formats/keys
+
+PIN block formats: ISO 0, 1, 3 (TDES PEK) and ISO 4 (AES PEK, two-pass with PAN
+diffusion). DUKPT, ECDH, and wrapped-key PIN flows are not implemented yet.
+
 ## Requirements
 
 - Gradle runs on JDK 17–21 (`gradle.properties` points `org.gradle.java.home`

@@ -10,8 +10,12 @@ import com.hsmemulator.shared.dataplane.DataPlaneService
 import com.hsmemulator.shared.dataplane.DecryptDataRequest
 import com.hsmemulator.shared.dataplane.EncryptDataRequest
 import com.hsmemulator.shared.dataplane.GenerateMacRequest
+import com.hsmemulator.shared.dataplane.GeneratePinDataRequest
+import com.hsmemulator.shared.dataplane.PinService
 import com.hsmemulator.shared.dataplane.ReEncryptDataRequest
+import com.hsmemulator.shared.dataplane.TranslatePinDataRequest
 import com.hsmemulator.shared.dataplane.VerifyMacRequest
+import com.hsmemulator.shared.dataplane.VerifyPinDataRequest
 import com.hsmemulator.shared.platformName
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -35,7 +39,11 @@ import kotlinx.serialization.encodeToString
 
 val AmzJsonContentType = ContentType("application", "x-amz-json-1.0")
 
-fun Application.hsmModule(controlPlane: ControlPlaneRouter, dataPlane: DataPlaneService) {
+fun Application.hsmModule(
+    controlPlane: ControlPlaneRouter,
+    dataPlane: DataPlaneService,
+    pinService: PinService,
+) {
     val provider = CryptoBootstrap.install()
 
     install(ContentNegotiation) { json() }
@@ -96,6 +104,18 @@ fun Application.hsmModule(controlPlane: ControlPlaneRouter, dataPlane: DataPlane
             val request = AwsJson.decodeFromString<VerifyMacRequest>(call.receiveText())
             call.respondJson(dataPlane.verifyMac(request))
         }
+        post("/pindata/generate") {
+            val request = AwsJson.decodeFromString<GeneratePinDataRequest>(call.receiveText())
+            call.respondJson(pinService.generatePinData(request))
+        }
+        post("/pindata/verify") {
+            val request = AwsJson.decodeFromString<VerifyPinDataRequest>(call.receiveText())
+            call.respondJson(pinService.verifyPinData(request))
+        }
+        post("/pindata/translate") {
+            val request = AwsJson.decodeFromString<TranslatePinDataRequest>(call.receiveText())
+            call.respondJson(pinService.translatePinData(request))
+        }
     }
 }
 
@@ -116,6 +136,7 @@ private suspend fun ApplicationCall.respondAwsError(error: HsmApiException) {
 class HsmServer(
     private val controlPlane: ControlPlaneRouter,
     private val dataPlane: DataPlaneService,
+    private val pinService: PinService,
     private val port: Int = DEFAULT_PORT,
 ) {
 
@@ -124,7 +145,7 @@ class HsmServer(
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = port) {
-            hsmModule(controlPlane, dataPlane)
+            hsmModule(controlPlane, dataPlane, pinService)
         }.also { it.start(wait = false) }
     }
 

@@ -11,6 +11,7 @@ import android.os.IBinder
 import com.hsmemulator.shared.controlplane.ControlPlaneRouter
 import com.hsmemulator.shared.controlplane.ControlPlaneService
 import com.hsmemulator.shared.dataplane.DataPlaneService
+import com.hsmemulator.shared.dataplane.PinService
 import com.hsmemulator.shared.server.HsmServer
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.createHsmDatabase
@@ -35,6 +36,7 @@ class HsmService : Service() {
             val s = HsmServer(
                 ControlPlaneRouter(ControlPlaneService(database, keyStore)),
                 DataPlaneService(keyStore),
+                PinService(keyStore),
             )
             server = s
             scope.launch {

@@ -14,6 +14,7 @@ import androidx.compose.ui.window.application
 import com.hsmemulator.shared.controlplane.ControlPlaneRouter
 import com.hsmemulator.shared.controlplane.ControlPlaneService
 import com.hsmemulator.shared.dataplane.DataPlaneService
+import com.hsmemulator.shared.dataplane.PinService
 import com.hsmemulator.shared.server.HsmServer
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.createHsmDatabase
@@ -29,6 +30,7 @@ fun main() {
     val server = HsmServer(
         ControlPlaneRouter(ControlPlaneService(database, keyStore)),
         DataPlaneService(keyStore),
+        PinService(keyStore),
     )
     server.start()
 

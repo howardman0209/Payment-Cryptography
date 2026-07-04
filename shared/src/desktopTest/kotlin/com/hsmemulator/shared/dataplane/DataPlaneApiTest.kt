@@ -2,6 +2,7 @@ package com.hsmemulator.shared.dataplane
 
 import com.hsmemulator.shared.controlplane.ControlPlaneRouter
 import com.hsmemulator.shared.controlplane.ControlPlaneService
+import com.hsmemulator.shared.dataplane.PinService
 import com.hsmemulator.shared.server.hsmModule
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.createHsmDatabase
@@ -36,6 +37,7 @@ class DataPlaneApiTest {
                 hsmModule(
                     ControlPlaneRouter(ControlPlaneService(database, keyStore)),
                     DataPlaneService(keyStore),
+                    PinService(keyStore),
                 )
             }
             block(client)
