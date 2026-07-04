@@ -196,6 +196,22 @@ data class GetParametersForImportResponse(
 )
 
 @Serializable
+data class GetParametersForExportRequest(
+    val KeyMaterialType: String,
+    val SigningKeyAlgorithm: String,
+    val ReuseLastGeneratedToken: Boolean? = null,
+)
+
+@Serializable
+data class GetParametersForExportResponse(
+    val ExportToken: String,
+    val SigningKeyAlgorithm: String,
+    val SigningKeyCertificate: String,
+    val SigningKeyCertificateChain: String,
+    val ParametersValidUntilTimestamp: Double,
+)
+
+@Serializable
 data class ImportKeyRequest(
     val KeyMaterial: ImportKeyMaterial,
     val Enabled: Boolean? = null,
@@ -207,7 +223,27 @@ data class ImportKeyRequest(
 data class Tr31KeyBlockExport(val WrappingKeyIdentifier: String)
 
 @Serializable
-data class ExportKeyMaterial(val Tr31KeyBlock: Tr31KeyBlockExport? = null)
+data class KeyCryptogramExport(
+    val CertificateAuthorityPublicKeyIdentifier: String,
+    val WrappingKeyCertificate: String,
+    val WrappingSpec: String? = null,
+)
+
+@Serializable
+data class Tr34KeyBlockExport(
+    val CertificateAuthorityPublicKeyIdentifier: String,
+    val KeyBlockFormat: String,
+    val WrappingKeyCertificate: String,
+    val ExportToken: String? = null,
+    val RandomNonce: String? = null,
+)
+
+@Serializable
+data class ExportKeyMaterial(
+    val Tr31KeyBlock: Tr31KeyBlockExport? = null,
+    val KeyCryptogram: KeyCryptogramExport? = null,
+    val Tr34KeyBlock: Tr34KeyBlockExport? = null,
+)
 
 @Serializable
 data class ExportKeyRequest(

@@ -162,6 +162,12 @@ Initial keys (e.g. a KEK) can be imported using RSA wrap/unwrap:
   RSA-OAEP (`RSA_OAEP_SHA_256` or `RSA_OAEP_SHA_512`) under the wrapping
   certificate and submits the hex cryptogram plus the `ImportToken` and key
   attributes; the emulator unwraps it with the matching private key.
+- `ExportKey` with `KeyCryptogram` — wraps an exportable symmetric key with the
+  RSA public key from the caller's base64-encoded wrapping certificate, using
+  RSA-OAEP SHA-256 or SHA-512, and returns a hex key cryptogram.
+
+`ReuseLastGeneratedToken: true` reuses a compatible import token when it has at
+least seven days of validity remaining; otherwise a new token is generated.
 
 Verified end-to-end with OpenSSL acting as the external key-distribution host:
 a key wrapped under the returned certificate imports to a matching KCV.
@@ -180,6 +186,12 @@ Initial keys can also be imported using the ANSI X9 TR-34 two-pass protocol:
   against the supplied `SigningKeyCertificate`, checks the authenticated
   `randomNonce` attribute against `RandomNonce`, decrypts the envelope with the
   wrapping private key, and stores the recovered key using the X9.143 header.
+- `GetParametersForExport` with `TR34_KEY_BLOCK` and `RSA_2048` — issues an
+  export token and a short-lived signing certificate. Compatible tokens can be
+  reused with `ReuseLastGeneratedToken: true`.
+- `ExportKey` with `Tr34KeyBlock` — encrypts the key to the caller's wrapping
+  certificate, authenticates the supplied random nonce, and signs the CMS
+  token with the private key associated with the export token.
 
 The CMS structures use BouncyCastle. The import is verified by a full round trip
 (the test acts as the KDH, building a spec-structured token) covering signature

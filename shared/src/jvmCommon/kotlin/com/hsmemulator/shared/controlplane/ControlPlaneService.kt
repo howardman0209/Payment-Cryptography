@@ -1,5 +1,6 @@
 package com.hsmemulator.shared.controlplane
 
+import com.hsmemulator.shared.api.HsmApiException
 import com.hsmemulator.shared.api.HsmApiException.Companion.conflict
 import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
@@ -8,6 +9,7 @@ import com.hsmemulator.shared.crypto.asym.EccKeyExchange
 import com.hsmemulator.shared.crypto.asym.RsaKeyExchange
 import com.hsmemulator.shared.crypto.asym.Tr34KeyToken
 import com.hsmemulator.shared.crypto.hexToBytes
+import com.hsmemulator.shared.crypto.toHexUpper
 import com.hsmemulator.shared.crypto.keyblock.AesKeyBlock
 import com.hsmemulator.shared.crypto.keyblock.KeyBlockHeader
 import com.hsmemulator.shared.crypto.keyblock.TdesKeyBlock
@@ -16,6 +18,7 @@ import com.hsmemulator.shared.model.KeyClass
 import com.hsmemulator.shared.model.KeyState
 import com.hsmemulator.shared.model.KeyUsage
 import com.hsmemulator.shared.storage.AliasEntity
+import com.hsmemulator.shared.storage.ExportTokenEntity
 import com.hsmemulator.shared.storage.HsmDatabase
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.ImportTokenEntity
@@ -26,6 +29,9 @@ import kotlin.random.Random
 /** Version-agnostic unwrapped key block contents. */
 private class KeyBlockContents(val header: KeyBlockHeader, val key: ByteArray)
 
+private const val TOKEN_VALIDITY_MILLIS = 30L * 24 * 60 * 60 * 1000
+private const val MINIMUM_REUSE_MILLIS = 7L * 24 * 60 * 60 * 1000
+
 class ControlPlaneService(
     private val database: HsmDatabase,
     private val keyStore: HsmKeyStore,
@@ -35,6 +41,7 @@ class ControlPlaneService(
     private val aliasDao get() = database.aliasDao()
     private val tagDao get() = database.tagDao()
     private val importTokenDao get() = database.importTokenDao()
+    private val exportTokenDao get() = database.exportTokenDao()
 
     // --- Keys ---
 
@@ -127,7 +134,7 @@ class ControlPlaneService(
         return ListKeysResponse(Keys = keys)
     }
 
-    // --- Asymmetric key exchange parameters (RSA KeyCryptogram) ---
+    // --- Asymmetric key exchange parameters ---
 
     suspend fun getParametersForImport(request: GetParametersForImportRequest): GetParametersForImportResponse {
         if (request.KeyMaterialType != "KEY_CRYPTOGRAM" && request.KeyMaterialType != "TR34_KEY_BLOCK") {
@@ -141,35 +148,68 @@ class ControlPlaneService(
         } catch (e: IllegalArgumentException) {
             throw validation(e.message ?: "Invalid wrapping key algorithm")
         }
-        val wrappingKeyPair = RsaKeyExchange.generateKeyPair(bits)
-        val caKeyPair = RsaKeyExchange.generateKeyPair(2048)
-        val caCertificate = RsaKeyExchange.selfSignedCertificate(caKeyPair, "HSM Emulator Import CA")
-        val wrappingCertificate = RsaKeyExchange.signedCertificate(
-            subjectPublicKey = wrappingKeyPair.public,
-            subjectCommonName = "HSM Emulator Wrapping Key",
-            issuerKeyPair = caKeyPair,
-            issuerCommonName = "HSM Emulator Import CA",
+        val now = System.currentTimeMillis()
+        importTokenDao.deleteExpired(now)
+        if (request.ReuseLastGeneratedToken == true) {
+            importTokenDao.findReusable(
+                request.KeyMaterialType,
+                request.WrappingKeyAlgorithm,
+                now + MINIMUM_REUSE_MILLIS,
+            )?.let { return it.toResponse() }
+        }
+
+        val parameters = createRsaParameters(
+            bits = bits,
+            leafCommonName = "HSM Emulator Wrapping Key",
+            caCommonName = "HSM Emulator Import CA",
         )
         val token = "import-token-" + newIdentifier(24)
-        val validUntil = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
-        importTokenDao.insert(
-            ImportTokenEntity(
-                token = token,
-                keyMaterialType = request.KeyMaterialType,
-                wrappingKeyAlgorithm = request.WrappingKeyAlgorithm,
-                wrappedPrivateKey = keyStore.protect(wrappingKeyPair.private.encoded),
-                certificatePem = RsaKeyExchange.toPem(wrappingCertificate),
-                certificateChainPem = RsaKeyExchange.toPem(caCertificate),
-                validUntil = validUntil,
-            )
+        val entity = ImportTokenEntity(
+            token = token,
+            keyMaterialType = request.KeyMaterialType,
+            wrappingKeyAlgorithm = request.WrappingKeyAlgorithm,
+            wrappedPrivateKey = parameters.wrappedPrivateKey,
+            certificatePem = parameters.certificatePem,
+            certificateChainPem = parameters.certificateChainPem,
+            validUntil = now + TOKEN_VALIDITY_MILLIS,
         )
-        return GetParametersForImportResponse(
-            ImportToken = token,
-            WrappingKeyAlgorithm = request.WrappingKeyAlgorithm,
-            WrappingKeyCertificate = base64(RsaKeyExchange.toPem(wrappingCertificate)),
-            WrappingKeyCertificateChain = base64(RsaKeyExchange.toPem(caCertificate)),
-            ParametersValidUntilTimestamp = validUntil / 1000.0,
+        importTokenDao.insert(entity)
+        return entity.toResponse()
+    }
+
+    suspend fun getParametersForExport(request: GetParametersForExportRequest): GetParametersForExportResponse {
+        if (request.KeyMaterialType != "TR34_KEY_BLOCK") {
+            throw validation("GetParametersForExport supports TR34_KEY_BLOCK only")
+        }
+        if (request.SigningKeyAlgorithm != "RSA_2048") {
+            throw validation("TR-34 key block export requires RSA_2048")
+        }
+        val now = System.currentTimeMillis()
+        exportTokenDao.deleteExpired(now)
+        if (request.ReuseLastGeneratedToken == true) {
+            exportTokenDao.findReusable(
+                request.KeyMaterialType,
+                request.SigningKeyAlgorithm,
+                now + MINIMUM_REUSE_MILLIS,
+            )?.let { return it.toResponse() }
+        }
+
+        val parameters = createRsaParameters(
+            bits = 2048,
+            leafCommonName = "HSM Emulator Signing Key",
+            caCommonName = "HSM Emulator Export CA",
         )
+        val entity = ExportTokenEntity(
+            token = "export-token-" + newIdentifier(24),
+            keyMaterialType = request.KeyMaterialType,
+            signingKeyAlgorithm = request.SigningKeyAlgorithm,
+            wrappedPrivateKey = parameters.wrappedPrivateKey,
+            certificatePem = parameters.certificatePem,
+            certificateChainPem = parameters.certificateChainPem,
+            validUntil = now + TOKEN_VALIDITY_MILLIS,
+        )
+        exportTokenDao.insert(entity)
+        return entity.toResponse()
     }
 
     // --- Import / Export ---
@@ -332,10 +372,18 @@ class ControlPlaneService(
     }
 
     suspend fun exportKey(request: ExportKeyRequest): WrappedKeyJson {
-        val tr31 = request.KeyMaterial.Tr31KeyBlock
-            ?: throw validation("Only Tr31KeyBlock export is supported by this emulator")
         val exportKey = resolveKey(request.ExportKeyIdentifier)
         if (!exportKey.exportable) throw conflict("Key ${exportKey.keyArn} is not exportable")
+        request.KeyMaterial.Tr31KeyBlock?.let { return exportTr31KeyBlock(exportKey, it) }
+        request.KeyMaterial.KeyCryptogram?.let { return exportKeyCryptogram(exportKey, it) }
+        request.KeyMaterial.Tr34KeyBlock?.let { return exportTr34KeyBlock(exportKey, it) }
+        throw validation("Unsupported export method; Tr31KeyBlock, KeyCryptogram and Tr34KeyBlock are implemented")
+    }
+
+    private suspend fun exportTr31KeyBlock(
+        exportKey: PaymentKeyEntity,
+        tr31: Tr31KeyBlockExport,
+    ): WrappedKeyJson {
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val kekIsAes = KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes
         val header = Tr31Attributes.header(exportKey.toKeyAttributes())
@@ -352,6 +400,98 @@ class ControlPlaneService(
             WrappingKeyArn = kek.keyArn,
             WrappedKeyMaterialFormat = "TR31_KEY_BLOCK",
             KeyMaterial = keyBlock,
+            KeyCheckValue = exportKey.keyCheckValue,
+            KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+        )
+    }
+
+    private suspend fun exportKeyCryptogram(
+        exportKey: PaymentKeyEntity,
+        cryptogram: KeyCryptogramExport,
+    ): WrappedKeyJson {
+        if (!KeyAlgorithm.valueOf(exportKey.keyAlgorithm).isSymmetric) {
+            throw validation("KeyCryptogram export supports symmetric keys only")
+        }
+        val wrappingSpec = cryptogram.WrappingSpec ?: "RSA_OAEP_SHA_256"
+        val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
+        val wrapped = try {
+            val certificate = RsaKeyExchange.certificateFromPem(decodeBase64(cryptogram.WrappingKeyCertificate))
+            if (certificate.publicKey.algorithm != "RSA") {
+                throw validation("WrappingKeyCertificate must contain an RSA public key")
+            }
+            RsaKeyExchange.wrap(certificate.publicKey, keyMaterial, wrappingSpec).toHexUpper()
+        } catch (e: HsmApiException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid KeyCryptogram export parameters")
+        } catch (e: Exception) {
+            throw validation("Key cryptogram could not be wrapped: ${e.message}")
+        } finally {
+            keyMaterial.fill(0)
+        }
+        return WrappedKeyJson(
+            WrappingKeyArn = cryptogram.CertificateAuthorityPublicKeyIdentifier,
+            WrappedKeyMaterialFormat = "KEY_CRYPTOGRAM",
+            KeyMaterial = wrapped,
+            KeyCheckValue = exportKey.keyCheckValue,
+            KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+        )
+    }
+
+    private suspend fun exportTr34KeyBlock(
+        exportKey: PaymentKeyEntity,
+        tr34: Tr34KeyBlockExport,
+    ): WrappedKeyJson {
+        if (!KeyAlgorithm.valueOf(exportKey.keyAlgorithm).isSymmetric) {
+            throw validation("TR-34 export supports symmetric keys only")
+        }
+        if (tr34.KeyBlockFormat != "X9_TR34_2012") {
+            throw validation("KeyBlockFormat must be X9_TR34_2012")
+        }
+        val exportToken = tr34.ExportToken ?: throw validation("ExportToken is required for TR-34 export")
+        val tokenEntity = exportTokenDao.find(exportToken) ?: throw notFound(exportToken)
+        if (tokenEntity.keyMaterialType != "TR34_KEY_BLOCK") {
+            throw validation("Export token $exportToken was not issued for TR34_KEY_BLOCK")
+        }
+        if (tokenEntity.validUntil < System.currentTimeMillis()) {
+            throw validation("Export token $exportToken has expired")
+        }
+        val nonce = (tr34.RandomNonce ?: throw validation("RandomNonce is required for TR-34 export")).hexToBytes()
+        if (nonce.size !in 8..16) throw validation("RandomNonce must contain 8 to 16 bytes")
+
+        val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
+        val privateKeyBytes = keyStore.reveal(tokenEntity.wrappedPrivateKey)
+        val wrapped = try {
+            val wrappingCertificate = RsaKeyExchange.certificateFromPem(decodeBase64(tr34.WrappingKeyCertificate))
+            val signingCertificate = RsaKeyExchange.certificateFromPem(tokenEntity.certificatePem)
+            val signingPrivateKey = RsaKeyExchange.privateKeyFromPkcs8(privateKeyBytes)
+            val header = Tr31Attributes.header(exportKey.toKeyAttributes()).render(
+                blockSize = 16,
+                payloadChars = 64,
+                macChars = 32,
+            )
+            Tr34KeyToken.wrap(
+                keyMaterial,
+                header,
+                wrappingCertificate,
+                signingPrivateKey,
+                signingCertificate,
+                nonce,
+            ).toHexUpper()
+        } catch (e: HsmApiException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid TR-34 export parameters")
+        } catch (e: Exception) {
+            throw validation("TR-34 key block could not be exported: ${e.message}")
+        } finally {
+            keyMaterial.fill(0)
+            privateKeyBytes.fill(0)
+        }
+        return WrappedKeyJson(
+            WrappingKeyArn = tr34.CertificateAuthorityPublicKeyIdentifier,
+            WrappedKeyMaterialFormat = "TR34_KEY_BLOCK",
+            KeyMaterial = wrapped,
             KeyCheckValue = exportKey.keyCheckValue,
             KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
         )
@@ -387,6 +527,56 @@ class ControlPlaneService(
         val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
         return buildString { repeat(length) { append(alphabet[Random.nextInt(alphabet.length)]) } }
     }
+
+    private class RsaParameters(
+        val wrappedPrivateKey: ByteArray,
+        val certificatePem: String,
+        val certificateChainPem: String,
+    )
+
+    private fun createRsaParameters(
+        bits: Int,
+        leafCommonName: String,
+        caCommonName: String,
+    ): RsaParameters {
+        val keyPair = RsaKeyExchange.generateKeyPair(bits)
+        val caKeyPair = RsaKeyExchange.generateKeyPair(2048)
+        val caCertificate = RsaKeyExchange.selfSignedCertificate(caKeyPair, caCommonName)
+        val certificate = RsaKeyExchange.signedCertificate(
+            subjectPublicKey = keyPair.public,
+            subjectCommonName = leafCommonName,
+            issuerKeyPair = caKeyPair,
+            issuerCommonName = caCommonName,
+        )
+        val privateKeyBytes = keyPair.private.encoded
+        return try {
+            RsaParameters(
+                wrappedPrivateKey = keyStore.protect(privateKeyBytes),
+                certificatePem = RsaKeyExchange.toPem(certificate),
+                certificateChainPem = RsaKeyExchange.toPem(caCertificate),
+            )
+        } finally {
+            privateKeyBytes.fill(0)
+        }
+    }
+
+    private fun ImportTokenEntity.toResponse(): GetParametersForImportResponse =
+        GetParametersForImportResponse(
+            ImportToken = token,
+            WrappingKeyAlgorithm = wrappingKeyAlgorithm,
+            WrappingKeyCertificate = base64(certificatePem),
+            WrappingKeyCertificateChain = base64(certificateChainPem),
+            ParametersValidUntilTimestamp = validUntil / 1000.0,
+        )
+
+    private fun ExportTokenEntity.toResponse(): GetParametersForExportResponse =
+        GetParametersForExportResponse(
+            ExportToken = token,
+            SigningKeyAlgorithm = signingKeyAlgorithm,
+            SigningKeyCertificate = base64(certificatePem),
+            SigningKeyCertificateChain = base64(certificateChainPem),
+            ParametersValidUntilTimestamp = validUntil / 1000.0,
+        )
 
     private fun base64(value: String): String =
         java.util.Base64.getEncoder().encodeToString(value.encodeToByteArray())

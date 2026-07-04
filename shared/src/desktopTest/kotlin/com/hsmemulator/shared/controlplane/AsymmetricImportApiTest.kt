@@ -27,6 +27,7 @@ import java.util.Base64
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** RSA KeyCryptogram (asymmetric wrap/unwrap) import — the test plays the external KDH. */
@@ -178,5 +179,21 @@ class AsymmetricImportApiTest {
         // The public key must be parseable and RSA.
         val publicKey = RsaKeyExchange.publicKeyFromCertificatePem(certPem)
         assertEquals("RSA", publicKey.algorithm)
+    }
+
+    @Test
+    fun `import parameters reuse a compatible token only when requested`() = test { client ->
+        suspend fun parameters(reuse: Boolean): JsonObject = client.control(
+            "GetParametersForImport",
+            """{"KeyMaterialType":"KEY_CRYPTOGRAM","WrappingKeyAlgorithm":"RSA_2048","ReuseLastGeneratedToken":$reuse}""",
+        ).json()
+
+        val first = parameters(false)
+        val reused = parameters(true)
+        val fresh = parameters(false)
+
+        assertEquals(first.str("ImportToken"), reused.str("ImportToken"))
+        assertEquals(first.str("WrappingKeyCertificate"), reused.str("WrappingKeyCertificate"))
+        assertNotEquals(first.str("ImportToken"), fresh.str("ImportToken"))
     }
 }

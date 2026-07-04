@@ -6,14 +6,21 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 
 @Database(
-    entities = [PaymentKeyEntity::class, AliasEntity::class, TagEntity::class, ImportTokenEntity::class],
-    version = 2,
+    entities = [
+        PaymentKeyEntity::class,
+        AliasEntity::class,
+        TagEntity::class,
+        ImportTokenEntity::class,
+        ExportTokenEntity::class,
+    ],
+    version = 3,
 )
 abstract class HsmDatabase : RoomDatabase() {
     abstract fun paymentKeyDao(): PaymentKeyDao
     abstract fun aliasDao(): AliasDao
     abstract fun tagDao(): TagDao
     abstract fun importTokenDao(): ImportTokenDao
+    abstract fun exportTokenDao(): ExportTokenDao
 }
 
 /** Shared finishing step for the platform-specific database factories. */

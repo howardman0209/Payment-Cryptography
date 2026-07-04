@@ -1,0 +1,323 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "ada5dc1b456114a144a159f8094f57c9",
+    "entities": [
+      {
+        "tableName": "payment_keys",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`keyArn` TEXT NOT NULL, `keyAlgorithm` TEXT NOT NULL, `keyClass` TEXT NOT NULL, `keyUsage` TEXT NOT NULL, `keyCheckValue` TEXT NOT NULL, `keyCheckValueAlgorithm` TEXT NOT NULL, `keyOrigin` TEXT NOT NULL, `keyState` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `exportable` INTEGER NOT NULL, `createTimestamp` INTEGER NOT NULL, `deletePendingTimestamp` INTEGER, `wrappedKeyMaterial` BLOB NOT NULL, `publicKeyMaterial` BLOB, `mou_encrypt` INTEGER NOT NULL, `mou_decrypt` INTEGER NOT NULL, `mou_wrap` INTEGER NOT NULL, `mou_unwrap` INTEGER NOT NULL, `mou_generate` INTEGER NOT NULL, `mou_sign` INTEGER NOT NULL, `mou_verify` INTEGER NOT NULL, `mou_deriveKey` INTEGER NOT NULL, `mou_noRestrictions` INTEGER NOT NULL, PRIMARY KEY(`keyArn`))",
+        "fields": [
+          {
+            "fieldPath": "keyArn",
+            "columnName": "keyArn",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyAlgorithm",
+            "columnName": "keyAlgorithm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyClass",
+            "columnName": "keyClass",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyUsage",
+            "columnName": "keyUsage",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyCheckValue",
+            "columnName": "keyCheckValue",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyCheckValueAlgorithm",
+            "columnName": "keyCheckValueAlgorithm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyOrigin",
+            "columnName": "keyOrigin",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyState",
+            "columnName": "keyState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "exportable",
+            "columnName": "exportable",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createTimestamp",
+            "columnName": "createTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletePendingTimestamp",
+            "columnName": "deletePendingTimestamp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "wrappedKeyMaterial",
+            "columnName": "wrappedKeyMaterial",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "publicKeyMaterial",
+            "columnName": "publicKeyMaterial",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "modesOfUse.encrypt",
+            "columnName": "mou_encrypt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.decrypt",
+            "columnName": "mou_decrypt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.wrap",
+            "columnName": "mou_wrap",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.unwrap",
+            "columnName": "mou_unwrap",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.generate",
+            "columnName": "mou_generate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.sign",
+            "columnName": "mou_sign",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.verify",
+            "columnName": "mou_verify",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.deriveKey",
+            "columnName": "mou_deriveKey",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modesOfUse.noRestrictions",
+            "columnName": "mou_noRestrictions",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "keyArn"
+          ]
+        }
+      },
+      {
+        "tableName": "aliases",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`aliasName` TEXT NOT NULL, `keyArn` TEXT, PRIMARY KEY(`aliasName`))",
+        "fields": [
+          {
+            "fieldPath": "aliasName",
+            "columnName": "aliasName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyArn",
+            "columnName": "keyArn",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "aliasName"
+          ]
+        }
+      },
+      {
+        "tableName": "tags",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`keyArn` TEXT NOT NULL, `tagKey` TEXT NOT NULL, `tagValue` TEXT NOT NULL, PRIMARY KEY(`keyArn`, `tagKey`))",
+        "fields": [
+          {
+            "fieldPath": "keyArn",
+            "columnName": "keyArn",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tagKey",
+            "columnName": "tagKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tagValue",
+            "columnName": "tagValue",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "keyArn",
+            "tagKey"
+          ]
+        }
+      },
+      {
+        "tableName": "import_tokens",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`token` TEXT NOT NULL, `keyMaterialType` TEXT NOT NULL, `wrappingKeyAlgorithm` TEXT NOT NULL, `wrappedPrivateKey` BLOB NOT NULL, `certificatePem` TEXT NOT NULL, `certificateChainPem` TEXT NOT NULL, `validUntil` INTEGER NOT NULL, PRIMARY KEY(`token`))",
+        "fields": [
+          {
+            "fieldPath": "token",
+            "columnName": "token",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyMaterialType",
+            "columnName": "keyMaterialType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrappingKeyAlgorithm",
+            "columnName": "wrappingKeyAlgorithm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrappedPrivateKey",
+            "columnName": "wrappedPrivateKey",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "certificatePem",
+            "columnName": "certificatePem",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "certificateChainPem",
+            "columnName": "certificateChainPem",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validUntil",
+            "columnName": "validUntil",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "token"
+          ]
+        }
+      },
+      {
+        "tableName": "export_tokens",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`token` TEXT NOT NULL, `keyMaterialType` TEXT NOT NULL, `signingKeyAlgorithm` TEXT NOT NULL, `wrappedPrivateKey` BLOB NOT NULL, `certificatePem` TEXT NOT NULL, `certificateChainPem` TEXT NOT NULL, `validUntil` INTEGER NOT NULL, PRIMARY KEY(`token`))",
+        "fields": [
+          {
+            "fieldPath": "token",
+            "columnName": "token",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyMaterialType",
+            "columnName": "keyMaterialType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "signingKeyAlgorithm",
+            "columnName": "signingKeyAlgorithm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrappedPrivateKey",
+            "columnName": "wrappedPrivateKey",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "certificatePem",
+            "columnName": "certificatePem",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "certificateChainPem",
+            "columnName": "certificateChainPem",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validUntil",
+            "columnName": "validUntil",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "token"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ada5dc1b456114a144a159f8094f57c9')"
+    ]
+  }
+}
