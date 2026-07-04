@@ -124,19 +124,22 @@ for counters 1–8, plus AES-256 and cross-type TDEA derivations).
 
 ## Key import / export (TR-31 / X9.143)
 
-Symmetric key exchange via TR-31 key blocks (version D, AES key derivation
-binding). Control plane operations:
+Symmetric key exchange via TR-31 key blocks. Version D (AES key derivation
+binding) and version B (TDEA key derivation binding) are both supported; the
+version is selected by the wrapping key's algorithm. Control plane operations:
 
-- `ExportKey` with `Tr31KeyBlock` — wraps a stored key under an AES KEK/KBPK
-  (usage `K0`/`K1`), returning the key block in `WrappedKey.KeyMaterial`.
-- `ImportKey` with `Tr31KeyBlock` — unwraps a key block under the KEK, deriving
-  the imported key's attributes (usage, algorithm, mode) from the block header.
+- `ExportKey` with `Tr31KeyBlock` — wraps a stored key under a KEK/KBPK (usage
+  `K0`/`K1`), returning the key block in `WrappedKey.KeyMaterial`. An AES KEK
+  produces a version D block; a TDES KEK produces a version B block.
+- `ImportKey` with `Tr31KeyBlock` — unwraps a key block under the KEK (version
+  auto-detected from the header), deriving the imported key's attributes
+  (usage, algorithm, mode) from the block header.
 
-The version D codec is locked to the ANSI X9.143-2022 worked example (section
-8.1.2): KBEK/KBAK CMAC derivation, the authenticated ciphertext, and the full
-`D0144P0AE00E0000…` key block are reproduced byte-for-byte. Version B (TDES key
-blocks) and asymmetric exchange (TR-34 / RSA / ECDH, `GetParametersForImport`
-`/Export`) are not implemented yet.
+Both codecs are locked to the ANSI X9.143-2022 worked examples and reproduce the
+full key block byte-for-byte: version D from section 8.1.2 (`D0144P0AE00E0000…`)
+and version B from section 8.3.2.2 (`B0096P0TE00E0000…`), including KBEK/KBAK
+derivation, the authenticated ciphertext, and the MAC. Asymmetric exchange
+(TR-34 / RSA / ECDH, `GetParametersForImport`/`Export`) is not implemented yet.
 
 ## Requirements
 

@@ -85,6 +85,27 @@ class ImportExportApiTest {
     }
 
     @Test
+    fun `export under a TDES KEK produces a version B block that imports back`() = test { client ->
+        val kek = client.createKey("TDES_2KEY", "TR31_K1_KEY_BLOCK_PROTECTION_KEY", """"Wrap":true,"Unwrap":true""")
+            .str("KeyArn")
+        val bdk = client.createKey("TDES_2KEY", "TR31_B0_BASE_DERIVATION_KEY", """"DeriveKey":true""")
+        val bdkArn = bdk.str("KeyArn")
+        val bdkKcv = bdk.str("KeyCheckValue")
+
+        val keyBlock = client.control("ExportKey", """
+            {"ExportKeyIdentifier":"$bdkArn","KeyMaterial":{"Tr31KeyBlock":{"WrappingKeyIdentifier":"$kek"}}}
+        """.trimIndent()).json().getValue("WrappedKey").jsonObject.str("KeyMaterial")
+        assertTrue(keyBlock.startsWith("B"), "Expected a version B key block, got ${keyBlock.take(1)}")
+
+        val imported = client.control("ImportKey", """
+            {"KeyMaterial":{"Tr31KeyBlock":{"WrappingKeyIdentifier":"$kek","WrappedKeyBlock":"$keyBlock"}}}
+        """.trimIndent()).json().getValue("Key").jsonObject
+        assertEquals(bdkKcv, imported.str("KeyCheckValue"))
+        assertEquals("TR31_B0_BASE_DERIVATION_KEY", imported.getValue("KeyAttributes").jsonObject.str("KeyUsage"))
+        assertEquals("TDES_2KEY", imported.getValue("KeyAttributes").jsonObject.str("KeyAlgorithm"))
+    }
+
+    @Test
     fun `imported key is usable for data operations`() = test { client ->
         val kek = client.createKey("AES_128", "TR31_K0_KEY_ENCRYPTION_KEY", """"Wrap":true,"Unwrap":true""").str("KeyArn")
         val dek = client.createKey("AES_128", "TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY", """"Encrypt":true,"Decrypt":true,"Wrap":true,"Unwrap":true""")

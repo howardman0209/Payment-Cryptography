@@ -5,6 +5,8 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.notFound
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.crypto.Kcv
 import com.hsmemulator.shared.crypto.keyblock.AesKeyBlock
+import com.hsmemulator.shared.crypto.keyblock.KeyBlockHeader
+import com.hsmemulator.shared.crypto.keyblock.TdesKeyBlock
 import com.hsmemulator.shared.model.KeyAlgorithm
 import com.hsmemulator.shared.model.KeyClass
 import com.hsmemulator.shared.model.KeyState
@@ -13,6 +15,9 @@ import com.hsmemulator.shared.storage.HsmDatabase
 import com.hsmemulator.shared.storage.HsmKeyStore
 import com.hsmemulator.shared.storage.PaymentKeyEntity
 import com.hsmemulator.shared.storage.TagEntity
+
+/** Version-agnostic unwrapped key block contents. */
+private class KeyBlockContents(val header: KeyBlockHeader, val key: ByteArray)
 
 class ControlPlaneService(
     private val database: HsmDatabase,
@@ -95,9 +100,19 @@ class ControlPlaneService(
         val tr31 = request.KeyMaterial.Tr31KeyBlock
             ?: throw validation("Only Tr31KeyBlock import is supported by this emulator")
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
+        val version = tr31.WrappedKeyBlock.firstOrNull()
+            ?: throw validation("Empty key block")
         val kekMaterial = keyStore.keyMaterial(kek.keyArn)
         val unwrapped = try {
-            AesKeyBlock.unwrap(kekMaterial, tr31.WrappedKeyBlock)
+            when (version) {
+                AesKeyBlock.VERSION_ID -> AesKeyBlock.unwrap(kekMaterial, tr31.WrappedKeyBlock)
+                    .let { KeyBlockContents(it.header, it.key) }
+                TdesKeyBlock.VERSION_ID -> TdesKeyBlock.unwrap(kekMaterial, tr31.WrappedKeyBlock)
+                    .let { KeyBlockContents(it.header, it.key) }
+                else -> throw validation("Unsupported key block version '$version'; only B and D are supported")
+            }
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Key block could not be unwrapped")
         } finally {
             kekMaterial.fill(0)
         }
@@ -118,11 +133,13 @@ class ControlPlaneService(
         val exportKey = resolveKey(request.ExportKeyIdentifier)
         if (!exportKey.exportable) throw conflict("Key ${exportKey.keyArn} is not exportable")
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
+        val kekIsAes = KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes
         val header = Tr31Attributes.header(exportKey.toKeyAttributes())
         val kekMaterial = keyStore.keyMaterial(kek.keyArn)
         val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
         val keyBlock = try {
-            AesKeyBlock.wrap(kekMaterial, header, keyMaterial)
+            if (kekIsAes) AesKeyBlock.wrap(kekMaterial, header, keyMaterial)
+            else TdesKeyBlock.wrap(kekMaterial, header, keyMaterial)
         } finally {
             kekMaterial.fill(0)
             keyMaterial.fill(0)
@@ -136,15 +153,16 @@ class ControlPlaneService(
         )
     }
 
-    /** The wrapping key must be an AES KEK/KBPK (K0 or K1). */
+    /** The wrapping key must be an AES or TDES KEK/KBPK (K0 or K1). */
     private suspend fun resolveKek(identifier: String): PaymentKeyEntity {
         val kek = resolveKey(identifier)
         val usage = kek.keyUsage.substring(5, 7)
         if (usage != "K0" && usage != "K1") {
             throw validation("Wrapping key ${kek.keyArn} must be a key encryption key (K0/K1)")
         }
-        if (!KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes) {
-            throw validation("This emulator supports version D (AES) TR-31 key blocks; the wrapping key must be AES")
+        val algorithm = KeyAlgorithm.valueOf(kek.keyAlgorithm)
+        if (!algorithm.isAes && !algorithm.isTdes) {
+            throw validation("The wrapping key must be AES (version D) or TDES (version B)")
         }
         return kek
     }
