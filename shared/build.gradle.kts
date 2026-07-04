@@ -10,7 +10,7 @@ kotlin {
     jvmToolchain(17)
 
     android {
-        namespace = "com.paymentcryptographic.shared"
+        namespace = "com.paymentcryptography.shared"
         compileSdk = 36
         minSdk = 26
     }

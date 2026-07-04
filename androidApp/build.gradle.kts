@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.paymentcryptographic.android"
+    namespace = "com.paymentcryptography.android"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.paymentcryptographic.android"
+        applicationId = "com.paymentcryptography.android"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

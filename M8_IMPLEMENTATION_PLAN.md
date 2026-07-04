@@ -4,7 +4,7 @@
 
 This document is the implementation contract for M8. It is written for an agentic coding system that will inspect the repository, implement one independently verifiable slice at a time, and keep each change narrowly scoped.
 
-M8 turns Payment Cryptographic into an interactive AWS Payment Cryptography learning workbench. It must remain a useful AWS-compatible mock server, while adding a UI that explains:
+M8 turns Payment Cryptography into an interactive AWS Payment Cryptography learning workbench. It must remain a useful AWS-compatible mock server, while adding a UI that explains:
 
 - what each AWS Payment Cryptography operation does;
 - which key attributes permit or prevent an operation;

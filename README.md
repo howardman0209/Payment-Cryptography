@@ -1,6 +1,6 @@
-# Payment Cryptographic
+# Payment Cryptography
 
-Payment Cryptographic is a local HSM emulator that mimics the AWS Payment
+Payment Cryptography is a local HSM emulator that mimics the AWS Payment
 Cryptography API, built with Kotlin Multiplatform (Android + Desktop JVM). An
 embedded Ktor server exposes HTTP endpoints compatible with the AWS Control
 Plane / Data Plane protocols, so AWS SDK clients can point at it for development
@@ -61,7 +61,7 @@ curl -s -X POST http://localhost:8080/ \
        "Exportable":true}'
 ```
 
-Desktop state lives in `~/.payment-cryptographic/` (SQLite database + PKCS12 KEK).
+Desktop state lives in `~/.payment-cryptography/` (SQLite database + PKCS12 KEK).
 
 ## Data plane API
 

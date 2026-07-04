@@ -22,7 +22,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Payment Cryptographic"
+rootProject.name = "Payment Cryptography"
 include(":shared")
 include(":androidApp")
 include(":desktopApp")

@@ -16,6 +16,6 @@ dependencies {
 
 compose.desktop {
     application {
-        mainClass = "com.paymentcryptographic.desktop.MainKt"
+        mainClass = "com.paymentcryptography.desktop.MainKt"
     }
 }
