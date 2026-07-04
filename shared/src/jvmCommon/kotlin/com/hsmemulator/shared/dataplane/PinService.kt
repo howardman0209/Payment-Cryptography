@@ -4,6 +4,8 @@ import com.hsmemulator.shared.api.HsmApiException
 import com.hsmemulator.shared.api.HsmApiException.Companion.notFoundData
 import com.hsmemulator.shared.api.HsmApiException.Companion.validation
 import com.hsmemulator.shared.api.HsmApiException.Companion.verificationFailed
+import com.hsmemulator.shared.crypto.dukpt.DukptVariant
+import com.hsmemulator.shared.crypto.dukpt.TdesDukpt
 import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.pin.Ibm3624
 import com.hsmemulator.shared.crypto.pin.PinBlockCipher
@@ -74,11 +76,15 @@ class PinService(private val keyStore: HsmKeyStore) {
     }
 
     suspend fun verifyPinData(request: VerifyPinDataRequest): VerifyPinDataResponse {
-        if (request.DukptAttributes != null) throw validation("DUKPT PIN verification is not implemented yet")
         val format = pinBlockFormat(request.PinBlockFormat)
-        val pek = usableKey(request.EncryptionKeyIdentifier) { it.encrypt || it.decrypt }
         val verificationKey = usableKey(request.VerificationKeyIdentifier) { it.verify }
-        val enteredPin = recoverPin(request.EncryptedPinBlock, format, request.PrimaryAccountNumber, pek)
+        val (pek, enteredPin) = withPinKey(
+            request.EncryptionKeyIdentifier,
+            request.DukptAttributes?.KeySerialNumber,
+            request.DukptAttributes?.DukptDerivationType,
+        ) { key, material, alg ->
+            key to PinBlockCipher.decrypt(format, request.EncryptedPinBlock.hexToBytes(), request.PrimaryAccountNumber, material, alg)
+        }
         val attributes = request.VerificationAttributes
 
         val ok = when {
@@ -107,19 +113,22 @@ class PinService(private val keyStore: HsmKeyStore) {
     }
 
     suspend fun translatePinData(request: TranslatePinDataRequest): TranslatePinDataResponse {
-        if (request.IncomingDukptAttributes != null || request.OutgoingDukptAttributes != null) {
-            throw validation("DUKPT PIN translation is not implemented yet")
-        }
-        val incomingKey = usableKey(request.IncomingKeyIdentifier) { it.encrypt || it.decrypt }
-        val outgoingKey = usableKey(request.OutgoingKeyIdentifier) { it.encrypt || it.decrypt }
         val (inFormat, inPan) = translationFormat(request.IncomingTranslationAttributes)
         val (outFormat, outPan) = translationFormat(request.OutgoingTranslationAttributes)
 
-        val pin = withMaterial(incomingKey) {
-            PinBlockCipher.decrypt(inFormat, request.EncryptedPinBlock.hexToBytes(), inPan, it, incomingKey.alg())
+        val pin = withPinKey(
+            request.IncomingKeyIdentifier,
+            request.IncomingDukptAttributes?.KeySerialNumber,
+            request.IncomingDukptAttributes?.DukptKeyDerivationType,
+        ) { _, material, alg ->
+            PinBlockCipher.decrypt(inFormat, request.EncryptedPinBlock.hexToBytes(), inPan, material, alg)
         }
-        val outgoingBlock = withMaterial(outgoingKey) {
-            PinBlockCipher.encrypt(outFormat, pin, outPan, it, outgoingKey.alg())
+        val (outgoingKey, outgoingBlock) = withPinKey(
+            request.OutgoingKeyIdentifier,
+            request.OutgoingDukptAttributes?.KeySerialNumber,
+            request.OutgoingDukptAttributes?.DukptKeyDerivationType,
+        ) { key, material, alg ->
+            key to PinBlockCipher.encrypt(outFormat, pin, outPan, material, alg)
         }
         return TranslatePinDataResponse(outgoingKey.keyArn, outgoingKey.keyCheckValue, outgoingBlock)
     }
@@ -149,6 +158,34 @@ class PinService(private val keyStore: HsmKeyStore) {
         pek: PaymentKeyEntity,
     ): String = withMaterial(pek) {
         PinBlockCipher.decrypt(format, encryptedPinBlock.hexToBytes(), pan, it, pek.alg())
+    }
+
+    /**
+     * Runs [block] with the PIN encryption key material. When [ksnHex] is set,
+     * the identified key is a BDK and the PIN key is DUKPT-derived (TDES);
+     * otherwise the key's stored material is used directly.
+     */
+    private suspend fun <T> withPinKey(
+        keyIdentifier: String,
+        ksnHex: String?,
+        derivationType: String?,
+        block: (key: PaymentKeyEntity, material: ByteArray, algorithm: KeyAlgorithm) -> T,
+    ): T {
+        if (ksnHex != null) {
+            val bdk = usableKey(keyIdentifier) { it.deriveKey }
+            val ksn = DukptSupport.ksnBytes(ksnHex)
+            DukptSupport.requireTdesDerivation(derivationType)
+            return withMaterial(bdk) { bdkMaterial ->
+                val derived = TdesDukpt.deriveVariantKey(bdkMaterial, ksn, DukptVariant.PIN)
+                try {
+                    block(bdk, derived, KeyAlgorithm.TDES_2KEY)
+                } finally {
+                    derived.fill(0)
+                }
+            }
+        }
+        val pek = usableKey(keyIdentifier) { it.encrypt || it.decrypt }
+        return withMaterial(pek) { material -> block(pek, material, pek.alg()) }
     }
 
     private fun translationFormat(attributes: TranslationIsoFormats): Pair<Int, String?> = when {

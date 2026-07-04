@@ -7,6 +7,7 @@ import com.hsmemulator.shared.api.HsmApiException.Companion.verificationFailed
 import com.hsmemulator.shared.crypto.MacCalculator
 import com.hsmemulator.shared.crypto.SymmetricCipher
 import com.hsmemulator.shared.crypto.card.Cvv
+import com.hsmemulator.shared.crypto.dukpt.TdesDukpt
 import com.hsmemulator.shared.crypto.hexToBytes
 import com.hsmemulator.shared.crypto.toHexUpper
 import com.hsmemulator.shared.model.KeyAlgorithm
@@ -19,8 +20,13 @@ import java.security.MessageDigest
 class DataPlaneService(private val keyStore: HsmKeyStore) {
 
     suspend fun encryptData(keyIdentifier: String, request: EncryptDataRequest): EncryptDataResponse {
+        val union = request.EncryptionAttributes
+        if (union.Dukpt != null) {
+            val (key, cipherText) = dukptDataCrypt(keyIdentifier, union.Dukpt, request.PlainText, encrypt = true)
+            return EncryptDataResponse(key.keyArn, key.keyCheckValue, cipherText)
+        }
         val key = usableKey(keyIdentifier) { it.encrypt }
-        val attributes = symmetricAttributes(request.EncryptionAttributes)
+        val attributes = symmetricAttributes(union)
         val cipherText = withKeyMaterial(key) { material ->
             SymmetricCipher.encrypt(
                 algorithm = key.algorithm(),
@@ -34,8 +40,13 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
     }
 
     suspend fun decryptData(keyIdentifier: String, request: DecryptDataRequest): DecryptDataResponse {
+        val union = request.DecryptionAttributes
+        if (union.Dukpt != null) {
+            val (key, plainText) = dukptDataCrypt(keyIdentifier, union.Dukpt, request.CipherText, encrypt = false)
+            return DecryptDataResponse(key.keyArn, key.keyCheckValue, plainText)
+        }
         val key = usableKey(keyIdentifier) { it.decrypt }
-        val attributes = symmetricAttributes(request.DecryptionAttributes)
+        val attributes = symmetricAttributes(union)
         val plainText = withKeyMaterial(key) { material ->
             SymmetricCipher.decrypt(
                 algorithm = key.algorithm(),
@@ -46,6 +57,34 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
             )
         }
         return DecryptDataResponse(key.keyArn, key.keyCheckValue, plainText.toHexUpper())
+    }
+
+    /** DUKPT data encryption/decryption: derive the data key from the BDK and KSN. */
+    private suspend fun dukptDataCrypt(
+        keyIdentifier: String,
+        dukpt: DukptEncryptionAttributes,
+        dataHex: String,
+        encrypt: Boolean,
+    ): Pair<PaymentKeyEntity, String> {
+        val bdk = usableKey(keyIdentifier) { it.deriveKey }
+        val ksn = DukptSupport.ksnBytes(dukpt.KeySerialNumber)
+        DukptSupport.requireTdesDerivation(dukpt.DukptKeyDerivationType)
+        val variant = DukptSupport.dataVariant(dukpt.DukptKeyVariant)
+        val mode = (dukpt.Mode ?: "CBC").also {
+            if (it != "ECB" && it != "CBC") throw validation("DUKPT Mode must be ECB or CBC")
+        }
+        val iv = dukpt.InitializationVector?.hexToBytes()
+        val result = withKeyMaterial(bdk) { bdkMaterial ->
+            val derived = TdesDukpt.deriveVariantKey(bdkMaterial, ksn, variant)
+            try {
+                val data = dataHex.hexToBytes()
+                if (encrypt) SymmetricCipher.encrypt(KeyAlgorithm.TDES_2KEY, derived, mode, iv, data)
+                else SymmetricCipher.decrypt(KeyAlgorithm.TDES_2KEY, derived, mode, iv, data)
+            } finally {
+                derived.fill(0)
+            }
+        }
+        return bdk to result.toHexUpper()
     }
 
     suspend fun reEncryptData(
@@ -64,13 +103,15 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
     }
 
     suspend fun generateMac(request: GenerateMacRequest): GenerateMacResponse {
-        val key = usableKey(request.KeyIdentifier) { it.generate }
+        val dukpt = request.GenerationAttributes.dukptAttributes()
+        val key = usableKey(request.KeyIdentifier) { if (dukpt != null) it.deriveKey else it.generate }
         val mac = computeMac(key, request.GenerationAttributes, request.MessageData, request.MacLength)
         return GenerateMacResponse(key.keyArn, key.keyCheckValue, mac.toHexUpper())
     }
 
     suspend fun verifyMac(request: VerifyMacRequest): VerifyMacResponse {
-        val key = usableKey(request.KeyIdentifier) { it.verify }
+        val dukpt = request.VerificationAttributes.dukptAttributes()
+        val key = usableKey(request.KeyIdentifier) { if (dukpt != null) it.deriveKey else it.verify }
         val provided = request.Mac.hexToBytes()
         val expected = computeMac(
             key,
@@ -137,17 +178,41 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
         messageDataHex: String,
         macLength: Int?,
     ): ByteArray {
-        val algorithm = attributes.Algorithm
-            ?: throw validation("Only plain Algorithm MAC attributes are supported; DUKPT and EMV MACs are not implemented yet")
-        val fullMac = withKeyMaterial(key) { material ->
-            MacCalculator.calculate(algorithm, key.algorithm(), material, messageDataHex.hexToBytes())
+        val message = messageDataHex.hexToBytes()
+        val dukpt = attributes.dukptAttributes()
+        val fullMac = if (dukpt != null) {
+            val algorithm = when {
+                attributes.DukptCmac != null -> "CMAC"
+                attributes.DukptIso9797Algorithm1 != null -> "ISO9797_ALGORITHM1"
+                else -> "ISO9797_ALGORITHM3"
+            }
+            val ksn = DukptSupport.ksnBytes(dukpt.KeySerialNumber)
+            DukptSupport.requireTdesDerivation(dukpt.DukptDerivationType)
+            val variant = DukptSupport.macVariant(dukpt.DukptKeyVariant)
+            withKeyMaterial(key) { bdk ->
+                val derived = TdesDukpt.deriveVariantKey(bdk, ksn, variant)
+                try {
+                    MacCalculator.calculate(algorithm, KeyAlgorithm.TDES_2KEY, derived, message)
+                } finally {
+                    derived.fill(0)
+                }
+            }
+        } else {
+            val algorithm = attributes.Algorithm
+                ?: throw validation("Only plain Algorithm and DUKPT MAC attributes are supported; EMV MACs are not implemented yet")
+            withKeyMaterial(key) { material ->
+                MacCalculator.calculate(algorithm, key.algorithm(), material, message)
+            }
         }
         val length = macLength ?: fullMac.size
         if (length < 4 || length > fullMac.size) {
-            throw validation("MacLength must be between 4 and ${fullMac.size} for $algorithm")
+            throw validation("MacLength must be between 4 and ${fullMac.size}")
         }
         return fullMac.copyOf(length)
     }
+
+    private fun MacAttributes.dukptAttributes(): MacAlgorithmDukpt? =
+        DukptCmac ?: DukptIso9797Algorithm1 ?: DukptIso9797Algorithm3
 
     private suspend fun usableKey(
         identifier: String,

@@ -18,18 +18,18 @@ data class SymmetricEncryptionAttributes(
 data class EncryptionDecryptionAttributes(
     val Symmetric: SymmetricEncryptionAttributes? = null,
     val Asymmetric: JsonObject? = null,
-    val Dukpt: JsonObject? = null,
+    val Dukpt: DukptEncryptionAttributes? = null,
     val Emv: JsonObject? = null,
 )
 
-/** Union type: plain Algorithm is supported; DUKPT/EMV variants are not yet. */
+/** Union type: plain Algorithm and DUKPT variants are supported; EMV is not yet. */
 @Serializable
 data class MacAttributes(
     val Algorithm: String? = null,
     val EmvMac: JsonObject? = null,
-    val DukptIso9797Algorithm1: JsonObject? = null,
-    val DukptIso9797Algorithm3: JsonObject? = null,
-    val DukptCmac: JsonObject? = null,
+    val DukptIso9797Algorithm1: MacAlgorithmDukpt? = null,
+    val DukptIso9797Algorithm3: MacAlgorithmDukpt? = null,
+    val DukptCmac: MacAlgorithmDukpt? = null,
 )
 
 @Serializable

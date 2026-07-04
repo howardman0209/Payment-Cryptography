@@ -120,7 +120,7 @@ data class VerifyPinDataRequest(
     val PinBlockFormat: String,
     val PinDataLength: Int? = null,
     val PrimaryAccountNumber: String? = null,
-    val DukptAttributes: JsonObject? = null,
+    val DukptAttributes: DukptAttributes? = null,
 )
 
 @Serializable
@@ -138,8 +138,8 @@ data class TranslatePinDataRequest(
     val EncryptedPinBlock: String,
     val IncomingTranslationAttributes: TranslationIsoFormats,
     val OutgoingTranslationAttributes: TranslationIsoFormats,
-    val IncomingDukptAttributes: JsonObject? = null,
-    val OutgoingDukptAttributes: JsonObject? = null,
+    val IncomingDukptAttributes: DukptDerivationAttributes? = null,
+    val OutgoingDukptAttributes: DukptDerivationAttributes? = null,
 )
 
 @Serializable

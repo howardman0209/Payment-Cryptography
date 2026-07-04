@@ -99,6 +99,21 @@ card service code) and `CardVerificationValue2` (CVV2, service code `000`) with
 a TDES card verification key. Dynamic (dCVV), cardholder, and AMEX CSC variants
 are not implemented yet.
 
+### DUKPT (X9.24-1 TDES)
+
+A base derivation key (BDK, usage `TR31_B0_BASE_DERIVATION_KEY`) is stored; the
+per-transaction key is derived from the BDK and the Key Serial Number (KSN,
+10-byte / 20-hex, 21-bit counter). Wired into:
+
+- `EncryptData` / `DecryptData` — `Dukpt` attributes (ECB/CBC, data variant)
+- `GenerateMac` / `VerifyMac` — `DukptCmac`, `DukptIso9797Algorithm1/3`
+- `VerifyPinData` — `DukptAttributes`
+- `TranslatePinData` — `IncomingDukptAttributes` / `OutgoingDukptAttributes`
+
+IPEK derivation is verified against the canonical X9.24-1 test vector
+(BDK `0123456789ABCDEFFEDCBA9876543210`, KSN `FFFF9876543210E00000` →
+`6AC292FAA1315B4D858AB3A3D7D5933A`). AES DUKPT (X9.24-3) is not implemented yet.
+
 ## Requirements
 
 - Gradle runs on JDK 17–21 (`gradle.properties` points `org.gradle.java.home`
