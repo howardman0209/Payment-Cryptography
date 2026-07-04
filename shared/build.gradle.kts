@@ -9,7 +9,7 @@ plugins {
 kotlin {
     jvmToolchain(17)
 
-    androidLibrary {
+    android {
         namespace = "com.hsmemulator.shared"
         compileSdk = 36
         minSdk = 26
