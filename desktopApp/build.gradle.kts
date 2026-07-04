@@ -16,6 +16,6 @@ dependencies {
 
 compose.desktop {
     application {
-        mainClass = "com.hsmemulator.desktop.MainKt"
+        mainClass = "com.paymentcryptographic.desktop.MainKt"
     }
 }

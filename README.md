@@ -1,15 +1,16 @@
-# HSM Emulator
+# Payment Cryptographic
 
-A local HSM emulator that mimics the AWS Payment Cryptography API, built with
-Kotlin Multiplatform (Android + Desktop JVM). An embedded Ktor server exposes
-HTTP endpoints compatible with the AWS Control Plane / Data Plane protocols,
-so AWS SDK clients can point at it for development and testing.
+Payment Cryptographic is a local HSM emulator that mimics the AWS Payment
+Cryptography API, built with Kotlin Multiplatform (Android + Desktop JVM). An
+embedded Ktor server exposes HTTP endpoints compatible with the AWS Control
+Plane / Data Plane protocols, so AWS SDK clients can point at it for development
+and testing.
 
 > **Warning — test use only.** Working key material is handled in plain form
 > in application memory, as any software emulator must. Never use this project
 > to protect real payment keys or process production card data.
 
-## Modules
+## Project structure
 
 - `shared` — KMP module. `jvmCommon` source set holds everything both targets
   share: the crypto engine (BouncyCastle), the Ktor server, and (later) storage.
@@ -60,7 +61,7 @@ curl -s -X POST http://localhost:8080/ \
        "Exportable":true}'
 ```
 
-Desktop state lives in `~/.hsm-emulator/` (SQLite database + PKCS12 KEK).
+Desktop state lives in `~/.payment-cryptographic/` (SQLite database + PKCS12 KEK).
 
 ## Data plane API
 

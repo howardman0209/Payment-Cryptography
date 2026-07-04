@@ -22,7 +22,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "HsmEmulator"
+rootProject.name = "Payment Cryptographic"
 include(":shared")
 include(":androidApp")
 include(":desktopApp")

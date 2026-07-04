@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.hsmemulator.android"
+    namespace = "com.paymentcryptographic.android"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.hsmemulator.android"
+        applicationId = "com.paymentcryptographic.android"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
