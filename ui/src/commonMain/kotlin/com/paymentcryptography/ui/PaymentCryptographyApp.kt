@@ -67,6 +67,8 @@ fun PaymentCryptographyApp(
     val requestLogState by requestLogController.state.collectAsState()
     val keysController = remember(gateway) { KeysController(gateway) }
     val keysState by keysController.state.collectAsState()
+    val operationsController = remember(gateway) { OperationsController(gateway) }
+    val operationsState by operationsController.state.collectAsState()
     val sensitiveDisplayController = remember { SensitiveDisplayController() }
     val sensitiveDisplay by sensitiveDisplayController.state.collectAsState()
     val serverRunning by serverControl.isRunning.collectAsState()
@@ -97,6 +99,14 @@ fun PaymentCryptographyApp(
         while (true) {
             delay(3_000)
             keysController.refresh(silent = true)
+        }
+    }
+    LaunchedEffect(destination, serverRunning) {
+        if (destination != AppDestination.OPERATIONS || !serverRunning) return@LaunchedEffect
+        operationsController.refreshKeys(silent = operationsState.keys.isNotEmpty())
+        while (true) {
+            delay(5_000)
+            operationsController.refreshKeys(silent = true)
         }
     }
     LaunchedEffect(sensitiveDisplay.revealAll) {
@@ -169,6 +179,7 @@ fun PaymentCryptographyApp(
                                 overviewState = overviewState,
                                 requestLogState = requestLogState,
                                 keysState = keysState,
+                                operationsState = operationsState,
                                 sensitiveDisplay = sensitiveDisplay,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
                                 onRefreshRequests = { scope.launch { requestLogController.refresh() } },
@@ -188,6 +199,12 @@ fun PaymentCryptographyApp(
                                 onRemoveAlias = { alias -> scope.launch { keysController.removeAlias(alias) } },
                                 onAddTag = { k, v -> scope.launch { keysController.addTag(k, v) } },
                                 onRemoveTag = { k -> scope.launch { keysController.removeTag(k) } },
+                                onSetOperation = operationsController::setOperation,
+                                onRunOperation = { inputs -> scope.launch { operationsController.run(inputs) } },
+                                onOpenLabRequest = { id ->
+                                    destination = AppDestination.REQUEST_LOG
+                                    scope.launch { requestLogController.select(id, sensitiveDisplay.revealAll) }
+                                },
                                 onNavigate = { destination = it },
                                 compact = false,
                                 modifier = Modifier.weight(1f),
@@ -203,6 +220,7 @@ fun PaymentCryptographyApp(
                                 overviewState = overviewState,
                                 requestLogState = requestLogState,
                                 keysState = keysState,
+                                operationsState = operationsState,
                                 sensitiveDisplay = sensitiveDisplay,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
                                 onRefreshRequests = { scope.launch { requestLogController.refresh() } },
@@ -222,6 +240,12 @@ fun PaymentCryptographyApp(
                                 onRemoveAlias = { alias -> scope.launch { keysController.removeAlias(alias) } },
                                 onAddTag = { k, v -> scope.launch { keysController.addTag(k, v) } },
                                 onRemoveTag = { k -> scope.launch { keysController.removeTag(k) } },
+                                onSetOperation = operationsController::setOperation,
+                                onRunOperation = { inputs -> scope.launch { operationsController.run(inputs) } },
+                                onOpenLabRequest = { id ->
+                                    destination = AppDestination.REQUEST_LOG
+                                    scope.launch { requestLogController.select(id, sensitiveDisplay.revealAll) }
+                                },
                                 onNavigate = { destination = it },
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -362,6 +386,7 @@ private fun DestinationContent(
     overviewState: OverviewUiState,
     requestLogState: RequestLogUiState,
     keysState: KeysUiState,
+    operationsState: OperationsUiState,
     sensitiveDisplay: SensitiveDisplayState,
     onRefresh: () -> Unit,
     onRefreshRequests: () -> Unit,
@@ -379,6 +404,9 @@ private fun DestinationContent(
     onRemoveAlias: (String) -> Unit,
     onAddTag: (String, String) -> Unit,
     onRemoveTag: (String) -> Unit,
+    onSetOperation: (LabOperation) -> Unit,
+    onRunOperation: (OperationInputs) -> Unit,
+    onOpenLabRequest: (String) -> Unit,
     onNavigate: (AppDestination) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -419,6 +447,13 @@ private fun DestinationContent(
                 onRemoveAlias = onRemoveAlias,
                 onAddTag = onAddTag,
                 onRemoveTag = onRemoveTag,
+            )
+            AppDestination.OPERATIONS -> OperationsLabScreen(
+                state = operationsState,
+                sensitiveDisplay = sensitiveDisplay,
+                onSetOperation = onSetOperation,
+                onRun = onRunOperation,
+                onOpenRequest = onOpenLabRequest,
             )
             else -> PlaceholderScreen(destination)
         }

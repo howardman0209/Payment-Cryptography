@@ -158,6 +158,32 @@ class KtorHsmApiClientTest {
         gateway.close()
     }
 
+    @Test
+    fun `runDataOperation posts to the encoded key path and reads the request id`() = runBlocking {
+        var path: String? = null
+        val engine = MockEngine { request ->
+            path = request.url.encodedPath
+            respond(
+                """{"KeyArn":"arn/x","CipherText":"DEADBEEF"}""",
+                HttpStatusCode.OK,
+                headersOf(
+                    "X-Hsm-Request-Id" to listOf("req-99"),
+                    HttpHeaders.ContentType to listOf("application/json"),
+                ),
+            )
+        }
+        val gateway = KtorHsmApiClient("http://localhost:8080", "test-token", HttpClient(engine))
+        val result = gateway.runDataOperation(
+            DataOperationCall.KeyPath("arn:aws:payment-cryptography:local:0:key/abc", "encrypt"),
+            """{"PlainText":"00"}""", "CipherText", "Cipher text",
+        )
+        assertEquals("req-99", result.requestId)
+        assertEquals("DEADBEEF", result.primaryValue)
+        assertEquals(200, result.httpStatus)
+        assertTrue(path!!.contains("%2F"), "ARN slashes should be URL-encoded: $path")
+        gateway.close()
+    }
+
     private companion object {
         const val LIST_KEYS_JSON = """{"Keys":[{"KeyArn":"arn/one","KeyCheckValue":"4F713B","Enabled":true,"Exportable":true,"KeyState":"CREATE_COMPLETE","KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","KeyModesOfUse":{"Encrypt":true,"Decrypt":true,"Wrap":false}}}]}"""
         const val GET_KEY_JSON = """{"Key":{"KeyArn":"arn/one","KeyCheckValue":"4F713B","Enabled":true,"Exportable":true,"KeyState":"CREATE_COMPLETE","KeyOrigin":"AWS_PAYMENT_CRYPTOGRAPHY","KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","KeyModesOfUse":{"Encrypt":true,"Decrypt":true}}}}"""

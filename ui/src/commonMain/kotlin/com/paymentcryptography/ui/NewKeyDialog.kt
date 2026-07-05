@@ -146,21 +146,3 @@ private fun modesOfUse(modes: Set<String>) = KeyModesOfUse(
     Generate = "Generate" in modes, Sign = "Sign" in modes, Verify = "Verify" in modes,
     DeriveKey = "DeriveKey" in modes, NoRestrictions = "NoRestrictions" in modes,
 )
-
-@Composable
-private fun Dropdown(label: String, selected: String, options: List<String>, onSelect: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        Box {
-            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(selected, Modifier.fillMaxWidth(), fontFamily = FontFamily.Monospace)
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { option ->
-                    DropdownMenuItem(text = { Text(option, fontFamily = FontFamily.Monospace) }, onClick = { onSelect(option); expanded = false })
-                }
-            }
-        }
-    }
-}
