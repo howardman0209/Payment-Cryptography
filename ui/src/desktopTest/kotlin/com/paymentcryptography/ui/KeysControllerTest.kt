@@ -56,6 +56,15 @@ class KeysControllerTest {
         assertNull(controller.state.value.errorMessage)
     }
 
+    @Test
+    fun `lifecycle stop updates selected detail`() = runBlocking {
+        val controller = KeysController(FakeKeyGateway())
+        controller.select("arn/aes")
+        assertTrue(controller.state.value.detail!!.key.enabled)
+        controller.lifecycle("StopKeyUsage")
+        assertFalse(controller.state.value.detail!!.key.enabled)
+    }
+
     private class FakeKeyGateway : HsmGateway {
         var fail = false
 
@@ -72,6 +81,11 @@ class KeysControllerTest {
         override suspend fun getKeyDetail(keyArn: String): KeyDetail {
             val key = if (keyArn == "arn/ecc") ecc else aes
             return KeyDetail(key, """{"Key":{"KeyArn":"$keyArn"}}""")
+        }
+
+        override suspend fun keyLifecycle(operation: String, keyArn: String): KeyDetail {
+            val enabled = operation != "StopKeyUsage"
+            return KeyDetail(aes.copy(enabled = enabled), """{"Key":{"KeyArn":"$keyArn"}}""")
         }
 
         override suspend fun clearKeyMaterial(keyIdentifier: String, reveal: Boolean): ClearKeyMaterial {

@@ -67,6 +67,19 @@ class KeysController(private val gateway: HsmGateway) {
         }
     }
 
+    /** Runs an AWS lifecycle operation on the selected key and refreshes the view. */
+    suspend fun lifecycle(operation: String) {
+        val arn = mutableState.value.selectedArn ?: return
+        mutableState.value = mutableState.value.copy(loading = true, errorMessage = null)
+        try {
+            val detail = gateway.keyLifecycle(operation, arn)
+            mutableState.value = mutableState.value.copy(loading = false, detail = detail)
+            refresh(silent = true)
+        } catch (e: Exception) {
+            mutableState.value = mutableState.value.copy(loading = false, errorMessage = e.message ?: "$operation failed")
+        }
+    }
+
     fun closeDetail() {
         mutableState.value = mutableState.value.copy(selectedArn = null, detail = null, material = null, materialNote = null)
     }

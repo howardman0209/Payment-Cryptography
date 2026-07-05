@@ -75,6 +75,12 @@ class KtorHsmApiClient(
         return response.requireSuccess().decode()
     }
 
+    override suspend fun keyLifecycle(operation: String, keyArn: String): KeyDetail {
+        val body = awsControl(operation, """{"KeyIdentifier":${quote(keyArn)}}""")
+        val key = json.parseToJsonElement(body).jsonObject.getValue("Key").jsonObject
+        return KeyDetail(parseKeyRow(key, origin = key["KeyOrigin"]?.jsonPrimitive?.contentOrNull ?: ""), prettyJson(key))
+    }
+
     override suspend fun fetchRequests(): List<RequestLogSummary> =
         getAdmin("/_emulator/requests").decode<RequestLogList>().requests
 

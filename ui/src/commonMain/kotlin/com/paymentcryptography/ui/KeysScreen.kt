@@ -45,9 +45,10 @@ fun KeysScreen(
     onSelect: (String) -> Unit,
     onCloseDetail: () -> Unit,
     onRevealMaterial: () -> Unit,
+    onLifecycle: (String) -> Unit,
 ) {
     if (compact && state.detail != null) {
-        KeyDetailPanel(state, sensitiveDisplay, onBack = onCloseDetail, onRevealMaterial = onRevealMaterial)
+        KeyDetailPanel(state, sensitiveDisplay, onBack = onCloseDetail, onRevealMaterial = onRevealMaterial, onLifecycle = onLifecycle)
         return
     }
     if (compact) {
@@ -59,7 +60,7 @@ fun KeysScreen(
             if (state.detail == null) {
                 EmptyDetail(Modifier.weight(0.58f))
             } else {
-                KeyDetailPanel(state, sensitiveDisplay, onBack = null, onRevealMaterial = onRevealMaterial, modifier = Modifier.weight(0.58f))
+                KeyDetailPanel(state, sensitiveDisplay, onBack = null, onRevealMaterial = onRevealMaterial, onLifecycle = onLifecycle, modifier = Modifier.weight(0.58f))
             }
         }
     }
@@ -185,6 +186,7 @@ private fun KeyDetailPanel(
     sensitiveDisplay: SensitiveDisplayState,
     onBack: (() -> Unit)?,
     onRevealMaterial: () -> Unit,
+    onLifecycle: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.detail ?: return
@@ -209,6 +211,7 @@ private fun KeyDetailPanel(
                 Field("Enabled", key.enabled.toString())
                 Field("Exportable", key.exportable.toString())
                 Field("Origin", key.origin.ifEmpty { "—" })
+                LifecycleActions(key, enabled = !state.loading, onLifecycle = onLifecycle)
             }
         }
         item {
@@ -254,6 +257,24 @@ private fun KeyDetailPanel(
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
                 Text(detail.awsJson, Modifier.fillMaxWidth().padding(14.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LifecycleActions(key: KeyRow, enabled: Boolean, onLifecycle: (String) -> Unit) {
+    val pendingDelete = key.state == "DELETE_PENDING"
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (key.enabled) {
+            OutlinedButton(onClick = { onLifecycle("StopKeyUsage") }, enabled = enabled) { Text("Stop usage") }
+        } else {
+            OutlinedButton(onClick = { onLifecycle("StartKeyUsage") }, enabled = enabled) { Text("Start usage") }
+        }
+        if (pendingDelete) {
+            OutlinedButton(onClick = { onLifecycle("RestoreKey") }, enabled = enabled) { Text("Restore") }
+        } else {
+            OutlinedButton(onClick = { onLifecycle("DeleteKey") }, enabled = enabled) { Text("Schedule delete") }
         }
     }
 }

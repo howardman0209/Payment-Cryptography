@@ -168,6 +168,7 @@ fun PaymentCryptographyApp(
                                 onSelectKey = { arn -> scope.launch { keysController.select(arn, sensitiveDisplay.revealAll) } },
                                 onCloseKey = keysController::closeDetail,
                                 onRevealKeyMaterial = { scope.launch { keysController.setMaterialReveal(true) } },
+                                onKeyLifecycle = { operation -> scope.launch { keysController.lifecycle(operation) } },
                                 onNavigate = { destination = it },
                                 compact = false,
                                 modifier = Modifier.weight(1f),
@@ -196,6 +197,7 @@ fun PaymentCryptographyApp(
                                 onSelectKey = { arn -> scope.launch { keysController.select(arn, sensitiveDisplay.revealAll) } },
                                 onCloseKey = keysController::closeDetail,
                                 onRevealKeyMaterial = { scope.launch { keysController.setMaterialReveal(true) } },
+                                onKeyLifecycle = { operation -> scope.launch { keysController.lifecycle(operation) } },
                                 onNavigate = { destination = it },
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -347,6 +349,7 @@ private fun DestinationContent(
     onSelectKey: (String) -> Unit,
     onCloseKey: () -> Unit,
     onRevealKeyMaterial: () -> Unit,
+    onKeyLifecycle: (String) -> Unit,
     onNavigate: (AppDestination) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -381,6 +384,7 @@ private fun DestinationContent(
                 onSelect = onSelectKey,
                 onCloseDetail = onCloseKey,
                 onRevealMaterial = onRevealKeyMaterial,
+                onLifecycle = onKeyLifecycle,
             )
             else -> PlaceholderScreen(destination)
         }

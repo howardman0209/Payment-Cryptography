@@ -21,5 +21,9 @@ interface HsmGateway {
     suspend fun clearKeyMaterial(keyIdentifier: String, reveal: Boolean): ClearKeyMaterial =
         error("clearKeyMaterial not supported")
 
+    /** AWS control-plane lifecycle: StartKeyUsage, StopKeyUsage, DeleteKey, RestoreKey. */
+    suspend fun keyLifecycle(operation: String, keyArn: String): KeyDetail =
+        error("keyLifecycle not supported")
+
     fun close()
 }
