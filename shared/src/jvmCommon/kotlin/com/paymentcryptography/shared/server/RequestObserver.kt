@@ -143,6 +143,9 @@ private class Observation(
     var requestBody: ByteArray? = null
 }
 
+/** The request id assigned by the observer for this call, if it is being observed. */
+fun ApplicationCall.currentRequestId(): String? = attributes.getOrNull(ObservationKey)?.requestId
+
 private val ObservationKey = AttributeKey<Observation>("RequestObservation")
 private val KEY_IDENTIFIER_PATTERN = Regex(""""[A-Za-z]*KeyIdentifier"\s*:\s*"([^"]+)"""")
 const val REQUEST_ID_HEADER = "X-Hsm-Request-Id"

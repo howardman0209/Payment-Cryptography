@@ -1,6 +1,7 @@
 package com.paymentcryptography.shared.server
 
 import com.paymentcryptography.shared.ClearKeyMaterial
+import com.paymentcryptography.shared.CryptoTrace
 import com.paymentcryptography.shared.ImportClearKeyResponse
 import com.paymentcryptography.shared.controlplane.AwsJson
 import com.paymentcryptography.shared.controlplane.ControlPlaneRouter
@@ -133,6 +134,75 @@ class EmulatorAdminServiceApiTest {
                 val missing = client.get("/_emulator/keys/missingkey123/material") { adminToken() }
                 assertEquals(HttpStatusCode.NotFound, missing.status)
                 assertTrue(missing.bodyAsText().contains("Key not found"))
+            }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun `crypto trace captures the clear key and masks it until revealed`() {
+        val dir = createTempDirectory("crypto-trace")
+        val database = createHsmDatabase(dir.resolve("hsm.db").toFile())
+        val keyStore = HsmKeyStore(database, Pkcs12KeyVault(File(dir.toFile(), "kek.p12"), "test".toCharArray()))
+
+        try {
+            testApplication {
+                application {
+                    hsmModule(
+                        controlPlane = ControlPlaneRouter(ControlPlaneService(database, keyStore)),
+                        dataPlane = DataPlaneService(keyStore),
+                        pinService = PinService(keyStore),
+                        adminToken = ADMIN_TOKEN,
+                        requestLogRepository = RequestLogRepository(database, keyStore),
+                        adminService = EmulatorAdminService(keyStore, database),
+                        cryptoTraceStore = CryptoTraceStore(),
+                    )
+                }
+
+                val clearHex = "00112233445566778899AABBCCDDEEFF"
+                val imported = client.post("/_emulator/keys/import-clear") {
+                    adminToken()
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """{"ClearKeyHex":"$clearHex","KeyAlgorithm":"AES_128","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY",
+                           "KeyModesOfUse":{"Encrypt":true,"Decrypt":true}}""",
+                    )
+                }.bodyAsText().decode<ImportClearKeyResponse>()
+
+                // Encrypt one block with tracing enabled (admin token + X-Hsm-Trace).
+                val encrypt = client.post("/keys/${imported.keyArn.encodeURLPathPart()}/encrypt") {
+                    adminToken()
+                    header("X-Hsm-Trace", "true")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"PlainText":"$clearHex","EncryptionAttributes":{"Symmetric":{"Mode":"ECB"}}}""")
+                }
+                assertEquals(HttpStatusCode.OK, encrypt.status)
+                val requestId = encrypt.headers[REQUEST_ID_HEADER]!!
+
+                // Masked trace: the step exists but the clear key is withheld.
+                val masked = client.get("/_emulator/requests/$requestId/trace") { adminToken() }
+                    .bodyAsText().decode<CryptoTrace>()
+                assertFalse(masked.revealed)
+                val maskedKey = masked.steps.single().inputs.single { it.label == "Clear key" }
+                assertEquals("", maskedKey.rawValue)
+                assertFalse(maskedKey.maskedValue.contains(clearHex))
+
+                // Revealed trace: the exact clear key and result are shown.
+                val revealed = client.get("/_emulator/requests/$requestId/trace?reveal=true") { adminToken() }
+                    .bodyAsText().decode<CryptoTrace>()
+                assertTrue(revealed.revealed)
+                assertEquals(clearHex, revealed.steps.single().inputs.single { it.label == "Clear key" }.rawValue)
+                assertTrue(revealed.steps.single().outputs.single().rawValue.isNotEmpty())
+
+                // Without the trace header, no trace is captured.
+                val plain = client.post("/keys/${imported.keyArn.encodeURLPathPart()}/encrypt") {
+                    adminToken()
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"PlainText":"$clearHex","EncryptionAttributes":{"Symmetric":{"Mode":"ECB"}}}""")
+                }
+                val plainId = plain.headers[REQUEST_ID_HEADER]!!
+                assertEquals(HttpStatusCode.NotFound, client.get("/_emulator/requests/$plainId/trace") { adminToken() }.status)
             }
         } finally {
             database.close()

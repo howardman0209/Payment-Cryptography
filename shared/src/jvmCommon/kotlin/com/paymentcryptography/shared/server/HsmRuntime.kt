@@ -27,6 +27,7 @@ class HsmRuntime(
 
     private val requestLogRepository = RequestLogRepository(database, keyStore)
     private val adminService = EmulatorAdminService(keyStore, database)
+    private val cryptoTraceStore = CryptoTraceStore()
     private val server = HsmServer(
         controlPlane = ControlPlaneRouter(ControlPlaneService(database, keyStore)),
         dataPlane = DataPlaneService(keyStore),
@@ -35,6 +36,7 @@ class HsmRuntime(
         adminToken = adminToken,
         requestLogRepository = requestLogRepository,
         adminService = adminService,
+        cryptoTraceStore = cryptoTraceStore,
     )
     private val mutableRunning = MutableStateFlow(false)
 

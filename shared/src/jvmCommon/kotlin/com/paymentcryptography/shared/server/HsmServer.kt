@@ -14,6 +14,10 @@ import com.paymentcryptography.shared.controlplane.AwsErrorJson
 import com.paymentcryptography.shared.controlplane.AwsJson
 import com.paymentcryptography.shared.controlplane.ControlPlaneRouter
 import com.paymentcryptography.shared.crypto.CryptoBootstrap
+import com.paymentcryptography.shared.crypto.CryptoTraceCollector
+import com.paymentcryptography.shared.crypto.NoOpCryptoTrace
+import com.paymentcryptography.shared.crypto.RecordingCryptoTrace
+import com.paymentcryptography.shared.projected
 import com.paymentcryptography.shared.dataplane.DataPlaneService
 import com.paymentcryptography.shared.dataplane.DecryptDataRequest
 import com.paymentcryptography.shared.dataplane.EncryptDataRequest
@@ -59,6 +63,7 @@ fun Application.hsmModule(
     port: Int = HsmServer.DEFAULT_PORT,
     requestLogRepository: RequestLogRepository? = null,
     adminService: EmulatorAdminService? = null,
+    cryptoTraceStore: CryptoTraceStore? = null,
 ) {
     val provider = CryptoBootstrap.install()
 
@@ -132,6 +137,19 @@ fun Application.hsmModule(
                         call.respond(ClearRequestLogResponse(deleted = true))
                     }
                 }
+                if (cryptoTraceStore != null) {
+                    get("/requests/{requestId}/trace") {
+                        if (!call.authorizeAdmin(adminToken)) return@get
+                        val requestId = call.parameters["requestId"].orEmpty()
+                        val reveal = call.request.queryParameters["reveal"] == "true"
+                        val trace = cryptoTraceStore.get(requestId)
+                        if (trace == null) {
+                            call.respond(HttpStatusCode.NotFound, EmulatorAdminError("No crypto trace was captured for this request"))
+                        } else {
+                            call.respond(trace.projected(reveal))
+                        }
+                    }
+                }
                 if (adminService != null) {
                     get("/keys/{keyIdentifier}/material") {
                         if (!call.authorizeAdmin(adminToken)) return@get
@@ -165,23 +183,33 @@ fun Application.hsmModule(
         // REST-JSON data plane.
         post("/keys/{keyIdentifier}/encrypt") {
             val request = AwsJson.decodeFromString<EncryptDataRequest>(call.receiveText())
-            call.respondJson(dataPlane.encryptData(call.keyIdentifier(), request))
+            call.respondJson(call.withTrace(cryptoTraceStore, adminToken, "EncryptData") { trace ->
+                dataPlane.encryptData(call.keyIdentifier(), request, trace)
+            })
         }
         post("/keys/{keyIdentifier}/decrypt") {
             val request = AwsJson.decodeFromString<DecryptDataRequest>(call.receiveText())
-            call.respondJson(dataPlane.decryptData(call.keyIdentifier(), request))
+            call.respondJson(call.withTrace(cryptoTraceStore, adminToken, "DecryptData") { trace ->
+                dataPlane.decryptData(call.keyIdentifier(), request, trace)
+            })
         }
         post("/keys/{keyIdentifier}/reencrypt") {
             val request = AwsJson.decodeFromString<ReEncryptDataRequest>(call.receiveText())
-            call.respondJson(dataPlane.reEncryptData(call.keyIdentifier(), request))
+            call.respondJson(call.withTrace(cryptoTraceStore, adminToken, "ReEncryptData") { trace ->
+                dataPlane.reEncryptData(call.keyIdentifier(), request, trace)
+            })
         }
         post("/mac/generate") {
             val request = AwsJson.decodeFromString<GenerateMacRequest>(call.receiveText())
-            call.respondJson(dataPlane.generateMac(request))
+            call.respondJson(call.withTrace(cryptoTraceStore, adminToken, "GenerateMac") { trace ->
+                dataPlane.generateMac(request, trace)
+            })
         }
         post("/mac/verify") {
             val request = AwsJson.decodeFromString<VerifyMacRequest>(call.receiveText())
-            call.respondJson(dataPlane.verifyMac(request))
+            call.respondJson(call.withTrace(cryptoTraceStore, adminToken, "VerifyMac") { trace ->
+                dataPlane.verifyMac(request, trace)
+            })
         }
         post("/pindata/generate") {
             val request = AwsJson.decodeFromString<GeneratePinDataRequest>(call.receiveText())
@@ -218,6 +246,36 @@ private suspend fun ApplicationCall.authorizeAdmin(expectedToken: String): Boole
     return authorized
 }
 
+/**
+ * Run a data-plane operation, recording a crypto trace when the caller opts in
+ * with `X-Hsm-Trace: true` and is an authorised loopback admin. The trace is
+ * stored against this request's id (even if the operation throws, so failed
+ * verifications are still explained) and served later from the admin API.
+ */
+private suspend fun <T> ApplicationCall.withTrace(
+    store: CryptoTraceStore?,
+    adminToken: String?,
+    operation: String,
+    run: suspend (CryptoTraceCollector) -> T,
+): T {
+    val enabled = store != null && request.headers["X-Hsm-Trace"] == "true" && authorizedForTrace(adminToken)
+    val collector = if (enabled) RecordingCryptoTrace(operation) else NoOpCryptoTrace
+    try {
+        return run(collector)
+    } finally {
+        if (collector is RecordingCryptoTrace) {
+            currentRequestId()?.let { store!!.put(collector.toTrace(it)) }
+        }
+    }
+}
+
+/** Loopback + admin-token check for tracing; unlike [authorizeAdmin] it never responds, so external callers are simply not traced. */
+private fun ApplicationCall.authorizedForTrace(expectedToken: String?): Boolean {
+    if (expectedToken == null) return false
+    val loopback = runCatching { InetAddress.getByName(request.local.remoteHost).isLoopbackAddress }.getOrDefault(false)
+    return loopback && request.headers["X-Hsm-Admin-Token"] == expectedToken
+}
+
 private suspend inline fun <reified T> ApplicationCall.respondJson(response: T) {
     respondText(AwsJson.encodeToString(response), ContentType.Application.Json)
 }
@@ -238,6 +296,7 @@ class HsmServer(
     private val adminToken: String? = null,
     private val requestLogRepository: RequestLogRepository? = null,
     private val adminService: EmulatorAdminService? = null,
+    private val cryptoTraceStore: CryptoTraceStore? = null,
 ) {
 
     private var server: EmbeddedServer<*, *>? = null
@@ -245,7 +304,7 @@ class HsmServer(
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = port) {
-            hsmModule(controlPlane, dataPlane, pinService, adminToken, port, requestLogRepository, adminService)
+            hsmModule(controlPlane, dataPlane, pinService, adminToken, port, requestLogRepository, adminService, cryptoTraceStore)
         }.also { it.start(wait = false) }
     }
 

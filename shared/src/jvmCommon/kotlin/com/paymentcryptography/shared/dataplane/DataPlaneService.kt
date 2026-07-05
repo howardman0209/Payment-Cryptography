@@ -4,7 +4,10 @@ import com.paymentcryptography.shared.api.HsmApiException
 import com.paymentcryptography.shared.api.HsmApiException.Companion.notFoundData
 import com.paymentcryptography.shared.api.HsmApiException.Companion.validation
 import com.paymentcryptography.shared.api.HsmApiException.Companion.verificationFailed
+import com.paymentcryptography.shared.Sensitivity
+import com.paymentcryptography.shared.crypto.CryptoTraceCollector
 import com.paymentcryptography.shared.crypto.MacCalculator
+import com.paymentcryptography.shared.crypto.NoOpCryptoTrace
 import com.paymentcryptography.shared.crypto.SymmetricCipher
 import com.paymentcryptography.shared.crypto.card.Cvv
 import com.paymentcryptography.shared.crypto.hexToBytes
@@ -18,7 +21,11 @@ import java.security.MessageDigest
 
 class DataPlaneService(private val keyStore: HsmKeyStore) {
 
-    suspend fun encryptData(keyIdentifier: String, request: EncryptDataRequest): EncryptDataResponse {
+    suspend fun encryptData(
+        keyIdentifier: String,
+        request: EncryptDataRequest,
+        trace: CryptoTraceCollector = NoOpCryptoTrace,
+    ): EncryptDataResponse {
         val union = request.EncryptionAttributes
         if (union.Dukpt != null) {
             val (key, cipherText) = dukptDataCrypt(keyIdentifier, union.Dukpt, request.PlainText, encrypt = true)
@@ -33,12 +40,17 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
                 mode = attributes.Mode,
                 iv = attributes.InitializationVector?.hexToBytes(),
                 data = request.PlainText.hexToBytes(),
+                trace = trace,
             )
         }
         return EncryptDataResponse(key.keyArn, key.keyCheckValue, cipherText.toHexUpper())
     }
 
-    suspend fun decryptData(keyIdentifier: String, request: DecryptDataRequest): DecryptDataResponse {
+    suspend fun decryptData(
+        keyIdentifier: String,
+        request: DecryptDataRequest,
+        trace: CryptoTraceCollector = NoOpCryptoTrace,
+    ): DecryptDataResponse {
         val union = request.DecryptionAttributes
         if (union.Dukpt != null) {
             val (key, plainText) = dukptDataCrypt(keyIdentifier, union.Dukpt, request.CipherText, encrypt = false)
@@ -53,6 +65,7 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
                 mode = attributes.Mode,
                 iv = attributes.InitializationVector?.hexToBytes(),
                 data = request.CipherText.hexToBytes(),
+                trace = trace,
             )
         }
         return DecryptDataResponse(key.keyArn, key.keyCheckValue, plainText.toHexUpper())
@@ -88,26 +101,29 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
     suspend fun reEncryptData(
         incomingKeyIdentifier: String,
         request: ReEncryptDataRequest,
+        trace: CryptoTraceCollector = NoOpCryptoTrace,
     ): ReEncryptDataResponse {
         val incoming = decryptData(
             incomingKeyIdentifier,
             DecryptDataRequest(request.CipherText, request.IncomingEncryptionAttributes),
+            trace,
         )
         val outgoing = encryptData(
             request.OutgoingKeyIdentifier,
             EncryptDataRequest(incoming.PlainText, request.OutgoingEncryptionAttributes),
+            trace,
         )
         return ReEncryptDataResponse(outgoing.KeyArn, outgoing.KeyCheckValue, outgoing.CipherText)
     }
 
-    suspend fun generateMac(request: GenerateMacRequest): GenerateMacResponse {
+    suspend fun generateMac(request: GenerateMacRequest, trace: CryptoTraceCollector = NoOpCryptoTrace): GenerateMacResponse {
         val dukpt = request.GenerationAttributes.dukptAttributes()
         val key = usableKey(request.KeyIdentifier) { if (dukpt != null) it.deriveKey else it.generate }
-        val mac = computeMac(key, request.GenerationAttributes, request.MessageData, request.MacLength)
+        val mac = computeMac(key, request.GenerationAttributes, request.MessageData, request.MacLength, trace)
         return GenerateMacResponse(key.keyArn, key.keyCheckValue, mac.toHexUpper())
     }
 
-    suspend fun verifyMac(request: VerifyMacRequest): VerifyMacResponse {
+    suspend fun verifyMac(request: VerifyMacRequest, trace: CryptoTraceCollector = NoOpCryptoTrace): VerifyMacResponse {
         val dukpt = request.VerificationAttributes.dukptAttributes()
         val key = usableKey(request.KeyIdentifier) { if (dukpt != null) it.deriveKey else it.verify }
         val provided = request.Mac.hexToBytes()
@@ -116,8 +132,21 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
             request.VerificationAttributes,
             request.MessageData,
             request.MacLength ?: provided.size,
+            trace,
         )
-        if (!MessageDigest.isEqual(expected, provided)) {
+        val matches = MessageDigest.isEqual(expected, provided)
+        if (trace.enabled) {
+            trace.step {
+                title = "Compare MACs"
+                explanation = "The recomputed MAC is compared byte-for-byte with the supplied MAC in constant time."
+                algorithmReference = "Constant-time comparison"
+                productionVisibility = "Only the pass/fail result is returned to the caller."
+                input("Supplied MAC", provided, Sensitivity.PROTECTED_CRYPTOGRAM, "The MAC presented for verification.")
+                output("Recomputed MAC", expected, Sensitivity.PROTECTED_CRYPTOGRAM, "The MAC computed here over the same message.")
+                note("Result", if (matches) "MATCH" else "MISMATCH")
+            }
+        }
+        if (!matches) {
             throw verificationFailed("Mac verification failed")
         }
         return VerifyMacResponse(key.keyArn, key.keyCheckValue)
@@ -175,6 +204,7 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
         attributes: MacAttributes,
         messageDataHex: String,
         macLength: Int?,
+        trace: CryptoTraceCollector = NoOpCryptoTrace,
     ): ByteArray {
         val message = messageDataHex.hexToBytes()
         val dukpt = attributes.dukptAttributes()
@@ -198,7 +228,7 @@ class DataPlaneService(private val keyStore: HsmKeyStore) {
             val algorithm = attributes.Algorithm
                 ?: throw validation("Only plain Algorithm and DUKPT MAC attributes are supported; EMV MACs are not implemented yet")
             withKeyMaterial(key) { material ->
-                MacCalculator.calculate(algorithm, key.algorithm(), material, message)
+                MacCalculator.calculate(algorithm, key.algorithm(), material, message, trace)
             }
         }
         val length = macLength ?: fullMac.size

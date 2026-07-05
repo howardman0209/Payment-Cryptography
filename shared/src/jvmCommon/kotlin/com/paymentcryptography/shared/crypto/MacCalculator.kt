@@ -1,5 +1,6 @@
 package com.paymentcryptography.shared.crypto
 
+import com.paymentcryptography.shared.Sensitivity
 import com.paymentcryptography.shared.model.KeyAlgorithm
 import org.bouncycastle.crypto.engines.AESEngine
 import org.bouncycastle.crypto.engines.DESedeEngine
@@ -18,9 +19,10 @@ object MacCalculator {
         keyAlgorithm: KeyAlgorithm,
         key: ByteArray,
         message: ByteArray,
+        trace: CryptoTraceCollector = NoOpCryptoTrace,
     ): ByteArray {
         CryptoBootstrap.install()
-        return when (algorithm) {
+        val mac = when (algorithm) {
             "ISO9797_ALGORITHM1" -> iso9797Algorithm1(key, message)
             "ISO9797_ALGORITHM3" -> iso9797Algorithm3(key, message)
             "CMAC" -> cmac(keyAlgorithm, key, message)
@@ -30,6 +32,73 @@ object MacCalculator {
             "HMAC_SHA512" -> hmac("HmacSHA512", key, message)
             else -> throw IllegalArgumentException("Unsupported MAC algorithm: $algorithm")
         }
+        if (trace.enabled) recordTrace(trace, algorithm, keyAlgorithm, key, message, mac)
+        return mac
+    }
+
+    private fun recordTrace(
+        trace: CryptoTraceCollector,
+        algorithm: String,
+        keyAlgorithm: KeyAlgorithm,
+        key: ByteArray,
+        message: ByteArray,
+        mac: ByteArray,
+    ) {
+        val cbcMac = algorithm == "ISO9797_ALGORITHM1" || algorithm == "ISO9797_ALGORITHM3"
+        trace.step {
+            title = "Compute $algorithm"
+            explanation = when {
+                algorithm == "CMAC" -> "L = E_K(0), then subkeys K1/K2 are derived; the message is CBC-chained and the last block XORed with a subkey."
+                cbcMac -> "The message is zero-padded to an 8-byte multiple and CBC-MAC chained under the key."
+                else -> "The key and message feed a keyed hash (HMAC)."
+            }
+            algorithmReference = when {
+                algorithm == "CMAC" -> "NIST SP 800-38B (CMAC)"
+                cbcMac -> "ISO/IEC 9797-1"
+                else -> "FIPS 198-1 (HMAC)"
+            }
+            productionVisibility = "The MAC key stays inside the HSM; callers receive only the MAC."
+            input("Clear MAC key", key, Sensitivity.SECRET_KEY_MATERIAL, "The raw key used to authenticate the message.")
+            note("Algorithm", algorithm)
+            input("Message", message, Sensitivity.CARDHOLDER_DATA, "The exact bytes authenticated.")
+            if (cbcMac) {
+                input("Zero-padded message", zeroPad(message, 8), Sensitivity.CARDHOLDER_DATA, "Padding method 1: append zero bytes to an 8-byte multiple.")
+            }
+            if (algorithm == "CMAC") {
+                val (k1, k2) = cmacSubkeys(keyAlgorithm, key)
+                input("Subkey K1", k1, Sensitivity.SECRET_KEY_MATERIAL, "Applied when the final block is complete.")
+                input("Subkey K2", k2, Sensitivity.SECRET_KEY_MATERIAL, "Applied when the final block is padded.")
+            }
+            output("MAC", mac, Sensitivity.PROTECTED_CRYPTOGRAM, "The final message authentication code.")
+        }
+    }
+
+    /** Derive the CMAC subkeys K1/K2 (NIST SP 800-38B) for the trace only. */
+    private fun cmacSubkeys(keyAlgorithm: KeyAlgorithm, key: ByteArray): Pair<ByteArray, ByteArray> {
+        val blockSize = if (keyAlgorithm.isTdes) 8 else 16
+        val rb = if (keyAlgorithm.isTdes) 0x1B else 0x87
+        val cipherName = if (keyAlgorithm.isTdes) "DESede" else "AES"
+        val cipher = Cipher.getInstance("$cipherName/ECB/NoPadding", BouncyCastleProvider.PROVIDER_NAME)
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(if (keyAlgorithm.isTdes) Kcv.expandTdesKey(key) else key, cipherName),
+        )
+        val l = cipher.doFinal(ByteArray(blockSize))
+        val k1 = shiftLeftXor(l, rb)
+        val k2 = shiftLeftXor(k1, rb)
+        return k1 to k2
+    }
+
+    private fun shiftLeftXor(input: ByteArray, rb: Int): ByteArray {
+        val out = ByteArray(input.size)
+        var carry = 0
+        for (i in input.indices.reversed()) {
+            val b = input[i].toInt() and 0xFF
+            out[i] = ((b shl 1) or carry).toByte()
+            carry = (b ushr 7) and 1
+        }
+        if ((input[0].toInt() and 0x80) != 0) out[out.size - 1] = (out[out.size - 1].toInt() xor rb).toByte()
+        return out
     }
 
     /** ISO 9797-1 MAC algorithm 1: TDES CBC-MAC, zero IV, padding method 1. */
