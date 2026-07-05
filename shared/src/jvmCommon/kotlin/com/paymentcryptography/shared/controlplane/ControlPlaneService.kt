@@ -8,6 +8,7 @@ import com.paymentcryptography.shared.crypto.Kcv
 import com.paymentcryptography.shared.crypto.asym.EccKeyExchange
 import com.paymentcryptography.shared.crypto.asym.RsaKeyExchange
 import com.paymentcryptography.shared.crypto.asym.Tr34KeyToken
+import com.paymentcryptography.shared.crypto.dukpt.DukptInitialKey
 import com.paymentcryptography.shared.crypto.hexToBytes
 import com.paymentcryptography.shared.crypto.toHexUpper
 import com.paymentcryptography.shared.crypto.keyblock.AesKeyBlock
@@ -374,7 +375,13 @@ class ControlPlaneService(
     suspend fun exportKey(request: ExportKeyRequest): WrappedKeyJson {
         val exportKey = resolveKey(request.ExportKeyIdentifier)
         if (!exportKey.exportable) throw conflict("Key ${exportKey.keyArn} is not exportable")
-        request.KeyMaterial.Tr31KeyBlock?.let { return exportTr31KeyBlock(exportKey, it) }
+        val initialKey = request.ExportAttributes?.ExportDukptInitialKey
+        if (initialKey != null && request.KeyMaterial.Tr31KeyBlock == null) {
+            throw validation("DUKPT initial key export currently supports Tr31KeyBlock only")
+        }
+        request.KeyMaterial.Tr31KeyBlock?.let {
+            return exportTr31KeyBlock(exportKey, it, request.ExportAttributes)
+        }
         request.KeyMaterial.KeyCryptogram?.let { return exportKeyCryptogram(exportKey, it) }
         request.KeyMaterial.Tr34KeyBlock?.let { return exportTr34KeyBlock(exportKey, it) }
         request.KeyMaterial.DiffieHellmanTr31KeyBlock?.let { return exportDiffieHellman(exportKey, it) }
@@ -387,27 +394,88 @@ class ControlPlaneService(
     private suspend fun exportTr31KeyBlock(
         exportKey: PaymentKeyEntity,
         tr31: Tr31KeyBlockExport,
+        exportAttributes: ExportAttributes?,
     ): WrappedKeyJson {
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val kekIsAes = KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes
-        val header = Tr31Attributes.header(exportKey.toKeyAttributes(), tr31.KeyBlockHeaders)
-        val kekMaterial = keyStore.keyMaterial(kek.keyArn)
-        val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
+        val initialKey = exportAttributes?.ExportDukptInitialKey
+        val prepared = if (initialKey == null) {
+            PreparedExportMaterial(
+                material = keyStore.keyMaterial(exportKey.keyArn),
+                algorithm = KeyAlgorithm.valueOf(exportKey.keyAlgorithm),
+                keyCheckValue = exportKey.keyCheckValue,
+                keyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+                isDukptInitialKey = false,
+            )
+        } else {
+            prepareDukptInitialKey(exportKey, initialKey, exportAttributes.KeyCheckValueAlgorithm)
+        }
+        val header = if (prepared.isDukptInitialKey) {
+            Tr31Attributes.dukptInitialKeyHeader(prepared.algorithm, tr31.KeyBlockHeaders)
+        } else {
+            Tr31Attributes.header(exportKey.toKeyAttributes(), tr31.KeyBlockHeaders)
+        }
         val keyBlock = try {
-            if (kekIsAes) AesKeyBlock.wrap(kekMaterial, header, keyMaterial)
-            else TdesKeyBlock.wrap(kekMaterial, header, keyMaterial)
+            val kekMaterial = keyStore.keyMaterial(kek.keyArn)
+            try {
+                if (kekIsAes) AesKeyBlock.wrap(kekMaterial, header, prepared.material)
+                else TdesKeyBlock.wrap(kekMaterial, header, prepared.material)
+            } finally {
+                kekMaterial.fill(0)
+            }
         } finally {
-            kekMaterial.fill(0)
-            keyMaterial.fill(0)
+            prepared.material.fill(0)
         }
         return WrappedKeyJson(
             WrappingKeyArn = kek.keyArn,
             WrappedKeyMaterialFormat = "TR31_KEY_BLOCK",
             KeyMaterial = keyBlock,
-            KeyCheckValue = exportKey.keyCheckValue,
-            KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+            KeyCheckValue = prepared.keyCheckValue,
+            KeyCheckValueAlgorithm = prepared.keyCheckValueAlgorithm,
         )
     }
+
+    private suspend fun prepareDukptInitialKey(
+        bdk: PaymentKeyEntity,
+        request: ExportDukptInitialKey,
+        requestedKcvAlgorithm: String?,
+    ): PreparedExportMaterial {
+        if (bdk.keyUsage != KeyUsage.TR31_B0_BASE_DERIVATION_KEY.name || !bdk.modesOfUse.deriveKey) {
+            throw validation("ExportDukptInitialKey requires a B0 base derivation key with DeriveKey mode")
+        }
+        val bdkMaterial = keyStore.keyMaterial(bdk.keyArn)
+        val derived = try {
+            DukptInitialKey.derive(
+                bdkMaterial,
+                KeyAlgorithm.valueOf(bdk.keyAlgorithm),
+                request.KeySerialNumber,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "DUKPT initial key derivation failed")
+        } finally {
+            bdkMaterial.fill(0)
+        }
+        val kcvAlgorithm = Kcv.algorithmFor(derived.algorithm).name
+        if (requestedKcvAlgorithm != null && requestedKcvAlgorithm != kcvAlgorithm) {
+            derived.material.fill(0)
+            throw validation("KeyCheckValueAlgorithm $requestedKcvAlgorithm is not valid for ${derived.algorithm}")
+        }
+        return PreparedExportMaterial(
+            material = derived.material,
+            algorithm = derived.algorithm,
+            keyCheckValue = Kcv.compute(derived.algorithm, derived.material),
+            keyCheckValueAlgorithm = kcvAlgorithm,
+            isDukptInitialKey = true,
+        )
+    }
+
+    private class PreparedExportMaterial(
+        val material: ByteArray,
+        val algorithm: KeyAlgorithm,
+        val keyCheckValue: String,
+        val keyCheckValueAlgorithm: String,
+        val isDukptInitialKey: Boolean,
+    )
 
     private suspend fun exportKeyCryptogram(
         exportKey: PaymentKeyEntity,

@@ -21,6 +21,17 @@ object Tr31Attributes {
         optionalBlocks = headers?.OptionalBlocks.orEmpty().map { (id, data) -> OptionalBlock(id, data) },
     )
 
+    fun dukptInitialKeyHeader(algorithm: KeyAlgorithm, headers: KeyBlockHeaders? = null): KeyBlockHeader =
+        KeyBlockHeader(
+            versionId = 'D',
+            keyUsage = "B1",
+            algorithm = algorithmChar(algorithm),
+            modeOfUse = modeChar(headers?.KeyModesOfUse ?: KeyModesOfUse(DeriveKey = true)),
+            keyVersionNumber = headers?.KeyVersion ?: "00",
+            exportability = exportabilityChar(headers?.KeyExportability, default = 'S'),
+            optionalBlocks = headers?.OptionalBlocks.orEmpty().map { (id, data) -> OptionalBlock(id, data) },
+        )
+
     fun attributes(header: KeyBlockHeader, keyBytes: Int): KeyAttributes = KeyAttributes(
         KeyAlgorithm = algorithmOf(header.algorithm, keyBytes),
         KeyClass = KeyClass.SYMMETRIC_KEY,
@@ -70,8 +81,9 @@ object Tr31Attributes {
         else -> 'N'
     }
 
-    private fun exportabilityChar(exportability: String?): Char = when (exportability) {
-        null, "EXPORTABLE" -> 'E'
+    private fun exportabilityChar(exportability: String?, default: Char = 'E'): Char = when (exportability) {
+        null -> default
+        "EXPORTABLE" -> 'E'
         "NON_EXPORTABLE" -> 'N'
         "SENSITIVE" -> 'S'
         else -> throw IllegalArgumentException("Unsupported key exportability: $exportability")

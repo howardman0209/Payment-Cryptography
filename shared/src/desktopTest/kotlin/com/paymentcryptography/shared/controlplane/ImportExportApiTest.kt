@@ -1,12 +1,16 @@
 package com.paymentcryptography.shared.controlplane
 
 import com.paymentcryptography.shared.crypto.keyblock.KeyBlockHeader
+import com.paymentcryptography.shared.crypto.Kcv
+import com.paymentcryptography.shared.crypto.keyblock.AesKeyBlock
+import com.paymentcryptography.shared.crypto.keyblock.TdesKeyBlock
 import com.paymentcryptography.shared.dataplane.DataPlaneService
 import com.paymentcryptography.shared.dataplane.PinService
 import com.paymentcryptography.shared.server.hsmModule
 import com.paymentcryptography.shared.storage.HsmKeyStore
 import com.paymentcryptography.shared.storage.createHsmDatabase
 import com.paymentcryptography.shared.vault.Pkcs12KeyVault
+import com.paymentcryptography.shared.model.KeyAlgorithm
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -41,6 +45,21 @@ class ImportExportApiTest {
                 )
             }
             block(client)
+        }
+
+    private fun testWithKeyStore(block: suspend ApplicationTestBuilder.(HttpClient, HsmKeyStore) -> Unit) =
+        testApplication {
+            val dir = createTempDirectory("impexp-store-test")
+            val database = createHsmDatabase(dir.resolve("hsm.db").toFile())
+            val keyStore = HsmKeyStore(database, Pkcs12KeyVault(dir.resolve("kek.p12").toFile(), "test".toCharArray()))
+            application {
+                hsmModule(
+                    ControlPlaneRouter(ControlPlaneService(database, keyStore)),
+                    DataPlaneService(keyStore),
+                    PinService(keyStore),
+                )
+            }
+            block(client, keyStore)
         }
 
     private suspend fun HttpResponse.json(): JsonObject = Json.parseToJsonElement(bodyAsText()).jsonObject
@@ -131,6 +150,67 @@ class ImportExportApiTest {
         assertEquals("C3", header.keyVersionNumber)
         assertEquals("ABC123", header.optionalBlocks.single { it.id == "KS" }.data)
         assertEquals("9", header.optionalBlocks.single { it.id == "TS" }.data)
+    }
+
+    @Test
+    fun `DUKPT initial keys export as transient B1 TR-31 blocks`() = testWithKeyStore { client, keyStore ->
+        data class Case(
+            val bdkAlgorithm: String,
+            val kekAlgorithm: String,
+            val ksn: String,
+            val expectedVersion: Char,
+            val expectedAlgorithm: Char,
+            val expectedKcvAlgorithm: String,
+        )
+
+        listOf(
+            Case("TDES_2KEY", "TDES_2KEY", "FFFF9876543210E00000", 'B', 'T', "ANSI_X9_24"),
+            Case("AES_128", "AES_128", "123456789012345600000000", 'D', 'A', "CMAC"),
+        ).forEach { case ->
+            val kekArn = client.createKey(
+                case.kekAlgorithm,
+                "TR31_K1_KEY_BLOCK_PROTECTION_KEY",
+                """"Wrap":true,"Unwrap":true""",
+            ).str("KeyArn")
+            val bdkArn = client.createKey(
+                case.bdkAlgorithm,
+                "TR31_B0_BASE_DERIVATION_KEY",
+                """"DeriveKey":true""",
+            ).str("KeyArn")
+
+            val wrapped = client.control(
+                "ExportKey",
+                """
+                {"ExportKeyIdentifier":"$bdkArn",
+                 "ExportAttributes":{"ExportDukptInitialKey":{"KeySerialNumber":"${case.ksn}"}},
+                 "KeyMaterial":{"Tr31KeyBlock":{"WrappingKeyIdentifier":"$kekArn"}}}
+                """.trimIndent(),
+            ).json().getValue("WrappedKey").jsonObject
+
+            val kekMaterial = keyStore.keyMaterial(kekArn)
+            val unwrapped = try {
+                if (case.expectedVersion == 'D') {
+                    AesKeyBlock.unwrap(kekMaterial, wrapped.str("KeyMaterial"))
+                        .let { it.header to it.key }
+                } else {
+                    TdesKeyBlock.unwrap(kekMaterial, wrapped.str("KeyMaterial"))
+                        .let { it.header to it.key }
+                }
+            } finally {
+                kekMaterial.fill(0)
+            }
+
+            assertEquals("B1", unwrapped.first.keyUsage)
+            assertEquals(case.expectedAlgorithm, unwrapped.first.algorithm)
+            assertEquals('X', unwrapped.first.modeOfUse)
+            assertEquals('S', unwrapped.first.exportability)
+            assertEquals(case.expectedKcvAlgorithm, wrapped.str("KeyCheckValueAlgorithm"))
+            assertEquals(
+                wrapped.str("KeyCheckValue"),
+                Kcv.compute(KeyAlgorithm.valueOf(case.bdkAlgorithm), unwrapped.second),
+            )
+            unwrapped.second.fill(0)
+        }
     }
 
     @Test

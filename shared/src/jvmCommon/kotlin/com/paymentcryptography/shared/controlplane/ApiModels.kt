@@ -272,9 +272,19 @@ data class ExportKeyMaterial(
 )
 
 @Serializable
+data class ExportDukptInitialKey(val KeySerialNumber: String)
+
+@Serializable
+data class ExportAttributes(
+    val ExportDukptInitialKey: ExportDukptInitialKey? = null,
+    val KeyCheckValueAlgorithm: String? = null,
+)
+
+@Serializable
 data class ExportKeyRequest(
     val ExportKeyIdentifier: String,
     val KeyMaterial: ExportKeyMaterial,
+    val ExportAttributes: ExportAttributes? = null,
 )
 
 @Serializable
