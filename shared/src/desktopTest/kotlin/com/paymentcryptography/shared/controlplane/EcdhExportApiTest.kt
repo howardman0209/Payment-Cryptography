@@ -5,6 +5,7 @@ import com.paymentcryptography.shared.crypto.asym.EccKeyExchange
 import com.paymentcryptography.shared.crypto.asym.RsaKeyExchange
 import com.paymentcryptography.shared.crypto.hexToBytes
 import com.paymentcryptography.shared.crypto.keyblock.AesKeyBlock
+import com.paymentcryptography.shared.crypto.keyblock.KeyBlockHeader
 import com.paymentcryptography.shared.crypto.keyblock.TdesKeyBlock
 import com.paymentcryptography.shared.dataplane.DataPlaneService
 import com.paymentcryptography.shared.dataplane.PinService
@@ -106,7 +107,8 @@ class EcdhExportApiTest {
                   "DeriveKeyAlgorithm":"${case.deriveKeyAlgorithm}",
                   "KeyDerivationFunction":"${case.keyDerivationFunction}",
                   "KeyDerivationHashAlgorithm":"SHA_256",
-                  "DerivationData":{"SharedInformation":"0102030405060708"}}}}
+                  "DerivationData":{"SharedInformation":"0102030405060708"},
+                  "KeyBlockHeaders":{"KeyVersion":"A1","OptionalBlocks":{"KS":"ABC123"}}}}}
                 """.trimIndent(),
             ).json().getValue("WrappedKey").jsonObject
 
@@ -136,6 +138,8 @@ class EcdhExportApiTest {
             }
 
             assertEquals("D0", unwrapped.first.keyUsage)
+            assertEquals("A1", unwrapped.first.keyVersionNumber)
+            assertEquals("ABC123", unwrapped.first.optionalBlocks.single { it.id == "KS" }.data)
             assertEquals(
                 exportedKey.str("KeyCheckValue"),
                 Kcv.compute(KeyAlgorithm.AES_128, unwrapped.second),

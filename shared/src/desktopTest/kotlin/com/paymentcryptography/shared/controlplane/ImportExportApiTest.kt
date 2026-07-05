@@ -1,5 +1,6 @@
 package com.paymentcryptography.shared.controlplane
 
+import com.paymentcryptography.shared.crypto.keyblock.KeyBlockHeader
 import com.paymentcryptography.shared.dataplane.DataPlaneService
 import com.paymentcryptography.shared.dataplane.PinService
 import com.paymentcryptography.shared.server.hsmModule
@@ -103,6 +104,33 @@ class ImportExportApiTest {
         assertEquals(bdkKcv, imported.str("KeyCheckValue"))
         assertEquals("TR31_B0_BASE_DERIVATION_KEY", imported.getValue("KeyAttributes").jsonObject.str("KeyUsage"))
         assertEquals("TDES_2KEY", imported.getValue("KeyAttributes").jsonObject.str("KeyAlgorithm"))
+    }
+
+    @Test
+    fun `TR-31 export applies requested key block headers`() = test { client ->
+        val kek = client.createKey("AES_128", "TR31_K1_KEY_BLOCK_PROTECTION_KEY", """"Wrap":true,"Unwrap":true""")
+            .str("KeyArn")
+        val key = client.createKey(
+            "AES_128",
+            "TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY",
+            """"Encrypt":true,"Decrypt":true""",
+        )
+        val keyBlock = client.control(
+            "ExportKey",
+            """
+            {"ExportKeyIdentifier":"${key.str("KeyArn")}","KeyMaterial":{"Tr31KeyBlock":{
+              "WrappingKeyIdentifier":"$kek","KeyBlockHeaders":{
+                "KeyExportability":"SENSITIVE","KeyModesOfUse":{"Decrypt":true},
+                "KeyVersion":"C3","OptionalBlocks":{"KS":"ABC123","TS":"9"}}}}}
+            """.trimIndent(),
+        ).json().getValue("WrappedKey").jsonObject.str("KeyMaterial")
+
+        val header = KeyBlockHeader.parse(keyBlock)
+        assertEquals('D', header.modeOfUse)
+        assertEquals('S', header.exportability)
+        assertEquals("C3", header.keyVersionNumber)
+        assertEquals("ABC123", header.optionalBlocks.single { it.id == "KS" }.data)
+        assertEquals("9", header.optionalBlocks.single { it.id == "TS" }.data)
     }
 
     @Test

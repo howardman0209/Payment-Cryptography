@@ -5,6 +5,7 @@ import com.paymentcryptography.shared.crypto.asym.RsaKeyExchange
 import com.paymentcryptography.shared.crypto.asym.Tr34KeyToken
 import com.paymentcryptography.shared.crypto.hexToBytes
 import com.paymentcryptography.shared.crypto.toHexUpper
+import com.paymentcryptography.shared.crypto.keyblock.KeyBlockHeader
 import com.paymentcryptography.shared.dataplane.DataPlaneService
 import com.paymentcryptography.shared.dataplane.PinService
 import com.paymentcryptography.shared.model.KeyAlgorithm
@@ -136,7 +137,8 @@ class AsymmetricExportApiTest {
             {"ExportKeyIdentifier":"${key.str("KeyArn")}","KeyMaterial":{"Tr34KeyBlock":{
               "CertificateAuthorityPublicKeyIdentifier":"arn:aws:payment-cryptography:local:000000000000:key/externalca00000000",
               "KeyBlockFormat":"X9_TR34_2012","WrappingKeyCertificate":"$recipientCertificateBase64",
-              "ExportToken":"${parameters.str("ExportToken")}","RandomNonce":"${nonce.toHexUpper()}"}}}
+              "ExportToken":"${parameters.str("ExportToken")}","RandomNonce":"${nonce.toHexUpper()}",
+              "KeyBlockHeaders":{"KeyExportability":"NON_EXPORTABLE","KeyVersion":"B2"}}}}
             """.trimIndent(),
         ).json().getValue("WrappedKey").jsonObject
 
@@ -149,7 +151,9 @@ class AsymmetricExportApiTest {
             nonce,
         )
         assertEquals(key.str("KeyCheckValue"), Kcv.compute(KeyAlgorithm.AES_128, imported.key))
-        assertTrue(imported.keyBlockHeader.startsWith("D0112D0A"))
+        val header = KeyBlockHeader.parse(imported.keyBlockHeader)
+        assertEquals("B2", header.keyVersionNumber)
+        assertEquals('N', header.exportability)
         imported.key.fill(0)
     }
 

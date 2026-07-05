@@ -390,7 +390,7 @@ class ControlPlaneService(
     ): WrappedKeyJson {
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val kekIsAes = KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes
-        val header = Tr31Attributes.header(exportKey.toKeyAttributes())
+        val header = Tr31Attributes.header(exportKey.toKeyAttributes(), tr31.KeyBlockHeaders)
         val kekMaterial = keyStore.keyMaterial(kek.keyArn)
         val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
         val keyBlock = try {
@@ -469,7 +469,7 @@ class ControlPlaneService(
             val wrappingCertificate = RsaKeyExchange.certificateFromPem(decodeBase64(tr34.WrappingKeyCertificate))
             val signingCertificate = RsaKeyExchange.certificateFromPem(tokenEntity.certificatePem)
             val signingPrivateKey = RsaKeyExchange.privateKeyFromPkcs8(privateKeyBytes)
-            val header = Tr31Attributes.header(exportKey.toKeyAttributes()).render(
+            val header = Tr31Attributes.header(exportKey.toKeyAttributes(), tr34.KeyBlockHeaders).render(
                 blockSize = 16,
                 payloadChars = 64,
                 macChars = 32,
@@ -543,7 +543,7 @@ class ControlPlaneService(
 
         val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
         val keyBlock = try {
-            val header = Tr31Attributes.header(exportKey.toKeyAttributes())
+            val header = Tr31Attributes.header(exportKey.toKeyAttributes(), dh.KeyBlockHeaders)
             when {
                 deriveKeyAlgorithm.isAes -> AesKeyBlock.wrap(kbpk, header, keyMaterial)
                 deriveKeyAlgorithm.isTdes -> TdesKeyBlock.wrap(kbpk, header, keyMaterial)

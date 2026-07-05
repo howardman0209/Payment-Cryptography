@@ -1,6 +1,7 @@
 package com.paymentcryptography.shared.controlplane
 
 import com.paymentcryptography.shared.crypto.keyblock.KeyBlockHeader
+import com.paymentcryptography.shared.crypto.keyblock.OptionalBlock
 import com.paymentcryptography.shared.model.KeyAlgorithm
 import com.paymentcryptography.shared.model.KeyAttributes
 import com.paymentcryptography.shared.model.KeyClass
@@ -10,13 +11,14 @@ import com.paymentcryptography.shared.model.KeyUsage
 /** Maps AWS key attributes to/from X9.143 / TR-31 key block header fields. */
 object Tr31Attributes {
 
-    fun header(attributes: KeyAttributes): KeyBlockHeader = KeyBlockHeader(
+    fun header(attributes: KeyAttributes, headers: KeyBlockHeaders? = null): KeyBlockHeader = KeyBlockHeader(
         versionId = 'D',
         keyUsage = tr31Usage(attributes.KeyUsage),
         algorithm = algorithmChar(attributes.KeyAlgorithm),
-        modeOfUse = modeChar(attributes.KeyModesOfUse),
-        keyVersionNumber = "00",
-        exportability = 'E',
+        modeOfUse = modeChar(headers?.KeyModesOfUse ?: attributes.KeyModesOfUse),
+        keyVersionNumber = headers?.KeyVersion ?: "00",
+        exportability = exportabilityChar(headers?.KeyExportability),
+        optionalBlocks = headers?.OptionalBlocks.orEmpty().map { (id, data) -> OptionalBlock(id, data) },
     )
 
     fun attributes(header: KeyBlockHeader, keyBytes: Int): KeyAttributes = KeyAttributes(
@@ -66,6 +68,13 @@ object Tr31Attributes {
         modes.DeriveKey -> 'X'
         modes.Sign -> 'S'
         else -> 'N'
+    }
+
+    private fun exportabilityChar(exportability: String?): Char = when (exportability) {
+        null, "EXPORTABLE" -> 'E'
+        "NON_EXPORTABLE" -> 'N'
+        "SENSITIVE" -> 'S'
+        else -> throw IllegalArgumentException("Unsupported key exportability: $exportability")
     }
 
     private fun modesOf(char: Char): KeyModesOfUse = when (char) {

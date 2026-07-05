@@ -1,6 +1,7 @@
 package com.paymentcryptography.shared.controlplane
 
 import com.paymentcryptography.shared.model.KeyAttributes
+import com.paymentcryptography.shared.model.KeyModesOfUse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -220,7 +221,18 @@ data class ImportKeyRequest(
 )
 
 @Serializable
-data class Tr31KeyBlockExport(val WrappingKeyIdentifier: String)
+data class KeyBlockHeaders(
+    val KeyExportability: String? = null,
+    val KeyModesOfUse: KeyModesOfUse? = null,
+    val KeyVersion: String? = null,
+    val OptionalBlocks: Map<String, String>? = null,
+)
+
+@Serializable
+data class Tr31KeyBlockExport(
+    val WrappingKeyIdentifier: String,
+    val KeyBlockHeaders: KeyBlockHeaders? = null,
+)
 
 @Serializable
 data class KeyCryptogramExport(
@@ -235,6 +247,7 @@ data class Tr34KeyBlockExport(
     val KeyBlockFormat: String,
     val WrappingKeyCertificate: String,
     val ExportToken: String? = null,
+    val KeyBlockHeaders: KeyBlockHeaders? = null,
     val RandomNonce: String? = null,
 )
 
@@ -247,6 +260,7 @@ data class DiffieHellmanTr31KeyBlockExport(
     val KeyDerivationFunction: String,
     val KeyDerivationHashAlgorithm: String,
     val DerivationData: DiffieHellmanDerivationData,
+    val KeyBlockHeaders: KeyBlockHeaders? = null,
 )
 
 @Serializable
