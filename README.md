@@ -117,6 +117,9 @@ Wired into:
 - `GenerateMac` / `VerifyMac` — `DukptCmac`, `DukptIso9797Algorithm1/3`
 - `VerifyPinData` — `DukptAttributes`
 - `TranslatePinData` — `IncomingDukptAttributes` / `OutgoingDukptAttributes`
+- `ExportKey` — `ExportDukptInitialKey` derives a transient TDES IPEK or AES
+  initial key from the BDK and KSN, then exports it using TR-31 or TR-34 without
+  persisting the derived key.
 
 Both engines are locked to published known-answer vectors: TDES IPEK against the
 X9.24-1 vector (`6AC292FAA1315B4D858AB3A3D7D5933A`), and AES DUKPT against the
@@ -215,6 +218,8 @@ key (KBPK) is derived from a shared secret:
   derives the KBPK with the concatenation KDF (`ANSI_X963` or `NIST_SP800`,
   SHA-256/384/512, over `SharedInformation`), and unwraps the TR-31
   `WrappedKeyBlock` with the derived key.
+- `ExportKey` with `DiffieHellmanTr31KeyBlock` — derives the same one-time KBPK
+  and returns the selected working key in a TR-31 version B or D key block.
 
 The KDF is locked to the NIST CAVP ANS X9.63 known-answer vector
 (`96C05619…` → `443024C3DAE66B95E6F5670601558F71`) and verified end-to-end by a

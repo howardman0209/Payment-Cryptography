@@ -376,14 +376,16 @@ class ControlPlaneService(
         val exportKey = resolveKey(request.ExportKeyIdentifier)
         if (!exportKey.exportable) throw conflict("Key ${exportKey.keyArn} is not exportable")
         val initialKey = request.ExportAttributes?.ExportDukptInitialKey
-        if (initialKey != null && request.KeyMaterial.Tr31KeyBlock == null) {
-            throw validation("DUKPT initial key export currently supports Tr31KeyBlock only")
+        if (initialKey != null && request.KeyMaterial.Tr31KeyBlock == null && request.KeyMaterial.Tr34KeyBlock == null) {
+            throw validation("DUKPT initial key export currently supports Tr31KeyBlock and Tr34KeyBlock only")
         }
         request.KeyMaterial.Tr31KeyBlock?.let {
             return exportTr31KeyBlock(exportKey, it, request.ExportAttributes)
         }
         request.KeyMaterial.KeyCryptogram?.let { return exportKeyCryptogram(exportKey, it) }
-        request.KeyMaterial.Tr34KeyBlock?.let { return exportTr34KeyBlock(exportKey, it) }
+        request.KeyMaterial.Tr34KeyBlock?.let {
+            return exportTr34KeyBlock(exportKey, it, request.ExportAttributes)
+        }
         request.KeyMaterial.DiffieHellmanTr31KeyBlock?.let { return exportDiffieHellman(exportKey, it) }
         throw validation(
             "Unsupported export method; Tr31KeyBlock, KeyCryptogram, Tr34KeyBlock and " +
@@ -398,23 +400,8 @@ class ControlPlaneService(
     ): WrappedKeyJson {
         val kek = resolveKek(tr31.WrappingKeyIdentifier)
         val kekIsAes = KeyAlgorithm.valueOf(kek.keyAlgorithm).isAes
-        val initialKey = exportAttributes?.ExportDukptInitialKey
-        val prepared = if (initialKey == null) {
-            PreparedExportMaterial(
-                material = keyStore.keyMaterial(exportKey.keyArn),
-                algorithm = KeyAlgorithm.valueOf(exportKey.keyAlgorithm),
-                keyCheckValue = exportKey.keyCheckValue,
-                keyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
-                isDukptInitialKey = false,
-            )
-        } else {
-            prepareDukptInitialKey(exportKey, initialKey, exportAttributes.KeyCheckValueAlgorithm)
-        }
-        val header = if (prepared.isDukptInitialKey) {
-            Tr31Attributes.dukptInitialKeyHeader(prepared.algorithm, tr31.KeyBlockHeaders)
-        } else {
-            Tr31Attributes.header(exportKey.toKeyAttributes(), tr31.KeyBlockHeaders)
-        }
+        val prepared = prepareExportMaterial(exportKey, exportAttributes)
+        val header = exportHeader(exportKey, prepared, tr31.KeyBlockHeaders)
         val keyBlock = try {
             val kekMaterial = keyStore.keyMaterial(kek.keyArn)
             try {
@@ -433,6 +420,34 @@ class ControlPlaneService(
             KeyCheckValue = prepared.keyCheckValue,
             KeyCheckValueAlgorithm = prepared.keyCheckValueAlgorithm,
         )
+    }
+
+    private suspend fun prepareExportMaterial(
+        exportKey: PaymentKeyEntity,
+        exportAttributes: ExportAttributes?,
+    ): PreparedExportMaterial {
+        val initialKey = exportAttributes?.ExportDukptInitialKey
+        return if (initialKey == null) {
+            PreparedExportMaterial(
+                material = keyStore.keyMaterial(exportKey.keyArn),
+                algorithm = KeyAlgorithm.valueOf(exportKey.keyAlgorithm),
+                keyCheckValue = exportKey.keyCheckValue,
+                keyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+                isDukptInitialKey = false,
+            )
+        } else {
+            prepareDukptInitialKey(exportKey, initialKey, exportAttributes.KeyCheckValueAlgorithm)
+        }
+    }
+
+    private fun exportHeader(
+        exportKey: PaymentKeyEntity,
+        prepared: PreparedExportMaterial,
+        headers: KeyBlockHeaders?,
+    ): KeyBlockHeader = if (prepared.isDukptInitialKey) {
+        Tr31Attributes.dukptInitialKeyHeader(prepared.algorithm, headers)
+    } else {
+        Tr31Attributes.header(exportKey.toKeyAttributes(), headers)
     }
 
     private suspend fun prepareDukptInitialKey(
@@ -513,6 +528,7 @@ class ControlPlaneService(
     private suspend fun exportTr34KeyBlock(
         exportKey: PaymentKeyEntity,
         tr34: Tr34KeyBlockExport,
+        exportAttributes: ExportAttributes?,
     ): WrappedKeyJson {
         if (!KeyAlgorithm.valueOf(exportKey.keyAlgorithm).isSymmetric) {
             throw validation("TR-34 export supports symmetric keys only")
@@ -531,25 +547,29 @@ class ControlPlaneService(
         val nonce = (tr34.RandomNonce ?: throw validation("RandomNonce is required for TR-34 export")).hexToBytes()
         if (nonce.size !in 8..16) throw validation("RandomNonce must contain 8 to 16 bytes")
 
-        val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
-        val privateKeyBytes = keyStore.reveal(tokenEntity.wrappedPrivateKey)
+        val prepared = prepareExportMaterial(exportKey, exportAttributes)
         val wrapped = try {
-            val wrappingCertificate = RsaKeyExchange.certificateFromPem(decodeBase64(tr34.WrappingKeyCertificate))
-            val signingCertificate = RsaKeyExchange.certificateFromPem(tokenEntity.certificatePem)
-            val signingPrivateKey = RsaKeyExchange.privateKeyFromPkcs8(privateKeyBytes)
-            val header = Tr31Attributes.header(exportKey.toKeyAttributes(), tr34.KeyBlockHeaders).render(
-                blockSize = 16,
-                payloadChars = 64,
-                macChars = 32,
-            )
-            Tr34KeyToken.wrap(
-                keyMaterial,
-                header,
-                wrappingCertificate,
-                signingPrivateKey,
-                signingCertificate,
-                nonce,
-            ).toHexUpper()
+            val privateKeyBytes = keyStore.reveal(tokenEntity.wrappedPrivateKey)
+            try {
+                val wrappingCertificate = RsaKeyExchange.certificateFromPem(decodeBase64(tr34.WrappingKeyCertificate))
+                val signingCertificate = RsaKeyExchange.certificateFromPem(tokenEntity.certificatePem)
+                val signingPrivateKey = RsaKeyExchange.privateKeyFromPkcs8(privateKeyBytes)
+                val header = exportHeader(exportKey, prepared, tr34.KeyBlockHeaders).render(
+                    blockSize = 16,
+                    payloadChars = 64,
+                    macChars = 32,
+                )
+                Tr34KeyToken.wrap(
+                    prepared.material,
+                    header,
+                    wrappingCertificate,
+                    signingPrivateKey,
+                    signingCertificate,
+                    nonce,
+                ).toHexUpper()
+            } finally {
+                privateKeyBytes.fill(0)
+            }
         } catch (e: HsmApiException) {
             throw e
         } catch (e: IllegalArgumentException) {
@@ -557,15 +577,14 @@ class ControlPlaneService(
         } catch (e: Exception) {
             throw validation("TR-34 key block could not be exported: ${e.message}")
         } finally {
-            keyMaterial.fill(0)
-            privateKeyBytes.fill(0)
+            prepared.material.fill(0)
         }
         return WrappedKeyJson(
             WrappingKeyArn = tr34.CertificateAuthorityPublicKeyIdentifier,
             WrappedKeyMaterialFormat = "TR34_KEY_BLOCK",
             KeyMaterial = wrapped,
-            KeyCheckValue = exportKey.keyCheckValue,
-            KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+            KeyCheckValue = prepared.keyCheckValue,
+            KeyCheckValueAlgorithm = prepared.keyCheckValueAlgorithm,
         )
     }
 

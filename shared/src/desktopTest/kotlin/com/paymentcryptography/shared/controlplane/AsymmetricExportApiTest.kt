@@ -158,6 +158,53 @@ class AsymmetricExportApiTest {
     }
 
     @Test
+    fun `DUKPT initial key exports as a transient B1 TR-34 block`() = test { client ->
+        val parameters = client.control(
+            "GetParametersForExport",
+            """{"KeyMaterialType":"TR34_KEY_BLOCK","SigningKeyAlgorithm":"RSA_2048"}""",
+        ).json()
+        val recipient = RsaKeyExchange.generateKeyPair(2048)
+        val recipientCertificate = RsaKeyExchange.selfSignedCertificate(recipient, "External KRD")
+        val recipientCertificateBase64 = Base64.getEncoder().encodeToString(
+            RsaKeyExchange.toPem(recipientCertificate).encodeToByteArray()
+        )
+        val nonce = "00112233445566778899AABBCCDDEEFF".hexToBytes()
+        val bdk = client.control(
+            "CreateKey",
+            """{"KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY",
+               "KeyUsage":"TR31_B0_BASE_DERIVATION_KEY","KeyModesOfUse":{"DeriveKey":true}},"Exportable":true}""",
+        ).json().getValue("Key").jsonObject
+
+        val wrapped = client.control(
+            "ExportKey",
+            """
+            {"ExportKeyIdentifier":"${bdk.str("KeyArn")}",
+             "ExportAttributes":{"ExportDukptInitialKey":{"KeySerialNumber":"123456789012345600000000"}},
+             "KeyMaterial":{"Tr34KeyBlock":{
+               "CertificateAuthorityPublicKeyIdentifier":"arn:aws:payment-cryptography:local:000000000000:key/externalca00000000",
+               "KeyBlockFormat":"X9_TR34_2012","WrappingKeyCertificate":"$recipientCertificateBase64",
+               "ExportToken":"${parameters.str("ExportToken")}","RandomNonce":"${nonce.toHexUpper()}"}}}
+            """.trimIndent(),
+        ).json().getValue("WrappedKey").jsonObject
+
+        val signingCertificatePem = String(Base64.getDecoder().decode(parameters.str("SigningKeyCertificate")))
+        val imported = Tr34KeyToken.unwrap(
+            wrapped.str("KeyMaterial").hexToBytes(),
+            recipient.private,
+            RsaKeyExchange.certificateFromPem(signingCertificatePem),
+            nonce,
+        )
+        val header = KeyBlockHeader.parse(imported.keyBlockHeader)
+        assertEquals("B1", header.keyUsage)
+        assertEquals('A', header.algorithm)
+        assertEquals('X', header.modeOfUse)
+        assertEquals('S', header.exportability)
+        assertEquals("CMAC", wrapped.str("KeyCheckValueAlgorithm"))
+        assertEquals(wrapped.str("KeyCheckValue"), Kcv.compute(KeyAlgorithm.AES_128, imported.key))
+        imported.key.fill(0)
+    }
+
+    @Test
     fun `invalid asymmetric export parameters return AWS validation errors`() = test { client ->
         val invalidAlgorithm = client.control(
             "GetParametersForExport",
