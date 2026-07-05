@@ -9,6 +9,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class KtorHsmApiClientTest {
 
@@ -51,6 +52,44 @@ class KtorHsmApiClientTest {
         gateway.close()
     }
 
+    @Test
+    fun `request log calls stay on emulator admin API and opt in to reveal`() = runBlocking {
+        val requests = mutableListOf<Triple<String, String, String?>>()
+        val engine = MockEngine { request ->
+            requests += Triple(
+                request.method.value,
+                request.url.encodedPath,
+                request.url.parameters["reveal"],
+            )
+            val body = when {
+                request.url.encodedPath == "/_emulator/requests" && request.method.value == "GET" -> REQUEST_LIST_JSON
+                request.url.encodedPath.endsWith("/request-1") -> REQUEST_DETAIL_JSON
+                request.url.encodedPath == "/_emulator/requests" && request.method.value == "DELETE" -> """{"deleted":true}"""
+                else -> error("Unexpected request: ${request.method.value} ${request.url}")
+            }
+            assertEquals("test-token", request.headers["X-Hsm-Admin-Token"])
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val gateway = KtorHsmApiClient(
+            baseUrl = "http://localhost:8080",
+            adminToken = "test-token",
+            client = HttpClient(engine),
+        )
+
+        assertEquals("request-1", gateway.fetchRequests().single().requestId)
+        assertTrue(gateway.fetchRequest("request-1", reveal = true).revealed)
+        gateway.clearRequests()
+        assertEquals(
+            listOf(
+                Triple("GET", "/_emulator/requests", null),
+                Triple("GET", "/_emulator/requests/request-1", "true"),
+                Triple("DELETE", "/_emulator/requests", null),
+            ),
+            requests,
+        )
+        gateway.close()
+    }
+
     private companion object {
         const val STATUS_JSON = """
             {
@@ -75,5 +114,17 @@ class KtorHsmApiClientTest {
             }
         """
         const val KEYS_JSON = """{"Keys":[{"KeyArn":"one"},{"KeyArn":"two"}]}"""
+        const val REQUEST_LIST_JSON = """
+            {"requests":[{
+              "requestId":"request-1","timestampMillis":1,"plane":"CONTROL","operation":"ListKeys",
+              "method":"POST","path":"/","statusCode":200,"durationMillis":2,"clientType":"UI"
+            }]}
+        """
+        const val REQUEST_DETAIL_JSON = """
+            {"summary":{
+              "requestId":"request-1","timestampMillis":1,"plane":"CONTROL","operation":"ListKeys",
+              "method":"POST","path":"/","statusCode":200,"durationMillis":2,"clientType":"UI"
+            },"requestBody":"{ }","responseBody":"{\"Keys\":[]}","revealed":true}
+        """
     }
 }

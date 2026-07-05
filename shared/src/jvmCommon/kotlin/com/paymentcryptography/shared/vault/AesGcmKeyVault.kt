@@ -1,6 +1,5 @@
 package com.paymentcryptography.shared.vault
 
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -14,9 +13,10 @@ abstract class AesGcmKeyVault : KeyVault {
     protected abstract fun kek(): SecretKey
 
     final override fun wrap(plainKey: ByteArray): ByteArray {
-        val iv = ByteArray(IV_LENGTH).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, kek(), GCMParameterSpec(TAG_BITS, iv))
+        cipher.init(Cipher.ENCRYPT_MODE, kek())
+        val iv = cipher.iv
+        require(iv.size == IV_LENGTH) { "AES-GCM provider returned an unexpected IV length" }
         return iv + cipher.doFinal(plainKey)
     }
 

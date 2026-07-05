@@ -3,6 +3,8 @@ package com.paymentcryptography.ui
 import com.paymentcryptography.shared.CapabilitySupport
 import com.paymentcryptography.shared.EmulatorCapability
 import com.paymentcryptography.shared.EmulatorStatus
+import com.paymentcryptography.shared.RequestLogDetail
+import com.paymentcryptography.shared.RequestLogSummary
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -63,6 +65,10 @@ class OverviewControllerTest {
         override suspend fun fetchStatus(): EmulatorStatus = result(status)
         override suspend fun fetchCapabilities(): List<EmulatorCapability> = result(capabilities)
         override suspend fun fetchKeyCount(): Int = result(keyCount)
+        override suspend fun fetchRequests(): List<RequestLogSummary> = emptyList()
+        override suspend fun fetchRequest(requestId: String, reveal: Boolean): RequestLogDetail =
+            error("Not used by overview tests")
+        override suspend fun clearRequests() = Unit
         override fun close() = Unit
 
         private fun <T> result(value: T): T {

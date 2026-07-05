@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -33,6 +34,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.paymentcryptography.shared.CapabilitySupport
 import com.paymentcryptography.shared.EmulatorCapability
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -60,23 +63,74 @@ fun PaymentCryptographyApp(
 ) {
     val overviewController = remember(gateway) { OverviewController(gateway) }
     val overviewState by overviewController.state.collectAsState()
+    val requestLogController = remember(gateway) { RequestLogController(gateway) }
+    val requestLogState by requestLogController.state.collectAsState()
+    val sensitiveDisplayController = remember { SensitiveDisplayController() }
+    val sensitiveDisplay by sensitiveDisplayController.state.collectAsState()
     val serverRunning by serverControl.isRunning.collectAsState()
     val scope = rememberCoroutineScope()
     var destination by remember { mutableStateOf(AppDestination.OVERVIEW) }
+    var showRevealConfirmation by remember { mutableStateOf(false) }
+    var revealConfirmed by remember { mutableStateOf(false) }
 
     LaunchedEffect(serverRunning) {
         if (serverRunning) overviewController.refresh() else overviewController.markServerStopped()
+    }
+    LaunchedEffect(destination, serverRunning) {
+        if (destination != AppDestination.REQUEST_LOG || !serverRunning) return@LaunchedEffect
+        while (true) {
+            requestLogController.refresh()
+            delay(2_000)
+        }
+    }
+    LaunchedEffect(sensitiveDisplay.revealAll) {
+        requestLogController.setSelectedReveal(sensitiveDisplay.revealAll)
     }
     DisposableEffect(gateway) {
         onDispose(gateway::close)
     }
 
     MaterialTheme {
+        if (showRevealConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showRevealConfirmation = false },
+                title = { Text("Reveal sensitive values?") },
+                text = {
+                    Text(
+                        "This teaching emulator can reveal request bodies, protected cryptograms, and key-related " +
+                            "values. Production payment cryptography systems deliberately restrict this visibility."
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        showRevealConfirmation = false
+                        revealConfirmed = true
+                        sensitiveDisplayController.revealAll()
+                    }) { Text("Reveal this session") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRevealConfirmation = false }) { Text("Keep masked") }
+                },
+            )
+        }
         Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val compact = maxWidth < 760.dp
                 Column {
-                    AppHeader(serverRunning, compact)
+                    AppHeader(
+                        serverRunning = serverRunning,
+                        compact = compact,
+                        sensitiveDisplay = sensitiveDisplay,
+                        onSensitiveAction = {
+                            if (sensitiveDisplay.revealAll) {
+                                sensitiveDisplayController.maskAll()
+                            } else if (revealConfirmed) {
+                                sensitiveDisplayController.revealAll()
+                            } else {
+                                showRevealConfirmation = true
+                            }
+                        },
+                    )
                     HorizontalDivider()
                     if (!compact) {
                         Row(Modifier.fillMaxSize()) {
@@ -88,7 +142,16 @@ fun PaymentCryptographyApp(
                                 serverRunning = serverRunning,
                                 serverControl = serverControl,
                                 overviewState = overviewState,
+                                requestLogState = requestLogState,
+                                sensitiveDisplay = sensitiveDisplay,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
+                                onRefreshRequests = { scope.launch { requestLogController.refresh() } },
+                                onSelectRequest = { requestId ->
+                                    scope.launch { requestLogController.select(requestId, sensitiveDisplay.revealAll) }
+                                },
+                                onCloseRequest = requestLogController::closeDetail,
+                                onRevealRequest = { scope.launch { requestLogController.setSelectedReveal(true) } },
+                                onClearRequests = { scope.launch { requestLogController.clear() } },
                                 onNavigate = { destination = it },
                                 compact = false,
                                 modifier = Modifier.weight(1f),
@@ -102,7 +165,16 @@ fun PaymentCryptographyApp(
                                 serverRunning = serverRunning,
                                 serverControl = serverControl,
                                 overviewState = overviewState,
+                                requestLogState = requestLogState,
+                                sensitiveDisplay = sensitiveDisplay,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
+                                onRefreshRequests = { scope.launch { requestLogController.refresh() } },
+                                onSelectRequest = { requestId ->
+                                    scope.launch { requestLogController.select(requestId, sensitiveDisplay.revealAll) }
+                                },
+                                onCloseRequest = requestLogController::closeDetail,
+                                onRevealRequest = { scope.launch { requestLogController.setSelectedReveal(true) } },
+                                onClearRequests = { scope.launch { requestLogController.clear() } },
                                 onNavigate = { destination = it },
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -118,7 +190,12 @@ fun PaymentCryptographyApp(
 }
 
 @Composable
-private fun AppHeader(serverRunning: Boolean, compact: Boolean) {
+private fun AppHeader(
+    serverRunning: Boolean,
+    compact: Boolean,
+    sensitiveDisplay: SensitiveDisplayState,
+    onSensitiveAction: () -> Unit,
+) {
     if (compact) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -134,7 +211,9 @@ private fun AppHeader(serverRunning: Boolean, compact: Boolean) {
                 StatusBadge(if (serverRunning) "Running" else "Stopped", serverRunning)
             }
             Text("AWS-compatible emulator and learning workbench", style = MaterialTheme.typography.bodySmall)
-            Text("Sensitive data masked", style = MaterialTheme.typography.labelSmall)
+            TextButton(onClick = onSensitiveAction) {
+                Text(if (sensitiveDisplay.revealAll) "Mask all sensitive data" else "Reveal sensitive data")
+            }
         }
     } else {
         Row(
@@ -147,11 +226,8 @@ private fun AppHeader(serverRunning: Boolean, compact: Boolean) {
                 Text("AWS-compatible emulator and learning workbench", style = MaterialTheme.typography.bodySmall)
             }
             StatusBadge(if (serverRunning) "Server running" else "Server stopped", serverRunning)
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Text("Sensitive data masked", Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            OutlinedButton(onClick = onSensitiveAction) {
+                Text(if (sensitiveDisplay.revealAll) "Mask all" else "Reveal sensitive data")
             }
         }
     }
@@ -237,7 +313,14 @@ private fun DestinationContent(
     serverRunning: Boolean,
     serverControl: ServerControl,
     overviewState: OverviewUiState,
+    requestLogState: RequestLogUiState,
+    sensitiveDisplay: SensitiveDisplayState,
     onRefresh: () -> Unit,
+    onRefreshRequests: () -> Unit,
+    onSelectRequest: (String) -> Unit,
+    onCloseRequest: () -> Unit,
+    onRevealRequest: () -> Unit,
+    onClearRequests: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -252,6 +335,17 @@ private fun DestinationContent(
                 onRefresh = onRefresh,
                 onNavigate = onNavigate,
                 compact = compact,
+            )
+            AppDestination.REQUEST_LOG -> RequestLogScreen(
+                state = requestLogState,
+                compact = compact,
+                sensitiveDisplay = sensitiveDisplay,
+                onRefresh = onRefreshRequests,
+                onSelect = onSelectRequest,
+                onCloseDetail = onCloseRequest,
+                onRevealData = onRevealRequest,
+                onClear = onClearRequests,
+                onOpenOperations = { onNavigate(AppDestination.OPERATIONS) },
             )
             else -> PlaceholderScreen(destination)
         }

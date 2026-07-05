@@ -5,6 +5,8 @@ import com.paymentcryptography.shared.EmulatorAdminError
 import com.paymentcryptography.shared.EmulatorCapabilities
 import com.paymentcryptography.shared.EmulatorCapability
 import com.paymentcryptography.shared.EmulatorStatus
+import com.paymentcryptography.shared.ClearRequestLogResponse
+import com.paymentcryptography.shared.RequestLogList
 import com.paymentcryptography.shared.HealthStatus
 import com.paymentcryptography.shared.api.HsmApiException
 import com.paymentcryptography.shared.controlplane.AwsErrorJson
@@ -39,6 +41,7 @@ import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -53,6 +56,7 @@ fun Application.hsmModule(
     pinService: PinService,
     adminToken: String? = null,
     port: Int = HsmServer.DEFAULT_PORT,
+    requestLogRepository: RequestLogRepository? = null,
 ) {
     val provider = CryptoBootstrap.install()
 
@@ -71,6 +75,7 @@ fun Application.hsmModule(
             )
         }
     }
+    if (requestLogRepository != null) installRequestObserver(requestLogRepository)
 
     routing {
         get("/healthz") {
@@ -102,6 +107,28 @@ fun Application.hsmModule(
                 get("/capabilities") {
                     if (!call.authorizeAdmin(adminToken)) return@get
                     call.respond(EMULATOR_CAPABILITIES)
+                }
+                if (requestLogRepository != null) {
+                    get("/requests") {
+                        if (!call.authorizeAdmin(adminToken)) return@get
+                        call.respond(RequestLogList(requestLogRepository.list()))
+                    }
+                    get("/requests/{requestId}") {
+                        if (!call.authorizeAdmin(adminToken)) return@get
+                        val requestId = call.parameters["requestId"].orEmpty()
+                        val reveal = call.request.queryParameters["reveal"] == "true"
+                        val detail = requestLogRepository.detail(requestId, reveal)
+                        if (detail == null) {
+                            call.respond(HttpStatusCode.NotFound, EmulatorAdminError("Request record not found"))
+                        } else {
+                            call.respond(detail)
+                        }
+                    }
+                    delete("/requests") {
+                        if (!call.authorizeAdmin(adminToken)) return@delete
+                        requestLogRepository.clear()
+                        call.respond(ClearRequestLogResponse(deleted = true))
+                    }
                 }
             }
         }
@@ -189,6 +216,7 @@ class HsmServer(
     private val pinService: PinService,
     private val port: Int = DEFAULT_PORT,
     private val adminToken: String? = null,
+    private val requestLogRepository: RequestLogRepository? = null,
 ) {
 
     private var server: EmbeddedServer<*, *>? = null
@@ -196,7 +224,7 @@ class HsmServer(
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = port) {
-            hsmModule(controlPlane, dataPlane, pinService, adminToken, port)
+            hsmModule(controlPlane, dataPlane, pinService, adminToken, port, requestLogRepository)
         }.also { it.start(wait = false) }
     }
 
