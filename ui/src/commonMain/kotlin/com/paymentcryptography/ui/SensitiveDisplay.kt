@@ -2,7 +2,8 @@ package com.paymentcryptography.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
@@ -17,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -51,6 +51,7 @@ class SensitiveDisplayController {
 fun displayedSensitiveValue(value: SensitiveValue, revealed: Boolean): String =
     if (revealed) value.rawValue else value.maskedValue
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SensitiveText(
     value: SensitiveValue,
@@ -68,8 +69,14 @@ fun SensitiveText(
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(value.label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            // Label sits on its own line so it never gets squeezed into character wrapping;
+            // the badge and actions flow onto additional lines when the panel is narrow.
+            Text(value.label, Modifier.fillMaxWidth(), fontWeight = FontWeight.SemiBold)
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SensitivityBadge(value.sensitivity)
                 OutlinedButton(
                     onClick = {
