@@ -26,6 +26,7 @@ class HsmRuntime(
 ) : AutoCloseable {
 
     private val requestLogRepository = RequestLogRepository(database, keyStore)
+    private val adminService = EmulatorAdminService(keyStore, database)
     private val server = HsmServer(
         controlPlane = ControlPlaneRouter(ControlPlaneService(database, keyStore)),
         dataPlane = DataPlaneService(keyStore),
@@ -33,6 +34,7 @@ class HsmRuntime(
         port = port,
         adminToken = adminToken,
         requestLogRepository = requestLogRepository,
+        adminService = adminService,
     )
     private val mutableRunning = MutableStateFlow(false)
 

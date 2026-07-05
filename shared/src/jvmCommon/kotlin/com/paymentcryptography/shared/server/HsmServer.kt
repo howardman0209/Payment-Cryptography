@@ -6,6 +6,7 @@ import com.paymentcryptography.shared.EmulatorCapabilities
 import com.paymentcryptography.shared.EmulatorCapability
 import com.paymentcryptography.shared.EmulatorStatus
 import com.paymentcryptography.shared.ClearRequestLogResponse
+import com.paymentcryptography.shared.ImportClearKeyRequest
 import com.paymentcryptography.shared.RequestLogList
 import com.paymentcryptography.shared.HealthStatus
 import com.paymentcryptography.shared.api.HsmApiException
@@ -57,6 +58,7 @@ fun Application.hsmModule(
     adminToken: String? = null,
     port: Int = HsmServer.DEFAULT_PORT,
     requestLogRepository: RequestLogRepository? = null,
+    adminService: EmulatorAdminService? = null,
 ) {
     val provider = CryptoBootstrap.install()
 
@@ -128,6 +130,24 @@ fun Application.hsmModule(
                         if (!call.authorizeAdmin(adminToken)) return@delete
                         requestLogRepository.clear()
                         call.respond(ClearRequestLogResponse(deleted = true))
+                    }
+                }
+                if (adminService != null) {
+                    get("/keys/{keyIdentifier}/material") {
+                        if (!call.authorizeAdmin(adminToken)) return@get
+                        val identifier = call.parameters["keyIdentifier"].orEmpty()
+                        val reveal = call.request.queryParameters["reveal"] == "true"
+                        val material = adminService.clearKeyMaterial(identifier, reveal)
+                        if (material == null) {
+                            call.respond(HttpStatusCode.NotFound, EmulatorAdminError("Key not found"))
+                        } else {
+                            call.respond(material)
+                        }
+                    }
+                    post("/keys/import-clear") {
+                        if (!call.authorizeAdmin(adminToken)) return@post
+                        val request = AwsJson.decodeFromString<ImportClearKeyRequest>(call.receiveText())
+                        call.respond(adminService.importClearKey(request))
                     }
                 }
             }
@@ -217,6 +237,7 @@ class HsmServer(
     private val port: Int = DEFAULT_PORT,
     private val adminToken: String? = null,
     private val requestLogRepository: RequestLogRepository? = null,
+    private val adminService: EmulatorAdminService? = null,
 ) {
 
     private var server: EmbeddedServer<*, *>? = null
@@ -224,7 +245,7 @@ class HsmServer(
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = port) {
-            hsmModule(controlPlane, dataPlane, pinService, adminToken, port, requestLogRepository)
+            hsmModule(controlPlane, dataPlane, pinService, adminToken, port, requestLogRepository, adminService)
         }.also { it.start(wait = false) }
     }
 
