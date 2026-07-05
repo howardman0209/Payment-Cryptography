@@ -119,6 +119,45 @@ class KtorHsmApiClientTest {
         gateway.close()
     }
 
+    @Test
+    fun `createKey builds AWS body and importClearKey posts to the admin endpoint`() = runBlocking {
+        var createBody: String? = null
+        var importPath: String? = null
+        val engine = MockEngine { request ->
+            when {
+                request.headers["X-Amz-Target"]?.endsWith("CreateKey") == true -> {
+                    createBody = String((request.body as io.ktor.http.content.TextContent).bytes())
+                    respond(GET_KEY_JSON, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+                request.url.encodedPath.endsWith("/import-clear") -> {
+                    importPath = request.url.encodedPath
+                    respond("""{"keyArn":"arn/imported","keyAlgorithm":"AES_128","keyUsage":"x","keyCheckValue":"A","keyCheckValueAlgorithm":"CMAC","exportable":true,"oddParity":false}""",
+                        HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+                else -> error("Unexpected: ${request.url}")
+            }
+        }
+        val gateway = KtorHsmApiClient("http://localhost:8080", "test-token", HttpClient(engine))
+
+        val created = gateway.createKey(CreateKeyForm("AES_128", "TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY", setOf("Encrypt", "Decrypt"), true, true))
+        assertEquals("AES_128", created.key.algorithm)
+        assertTrue(createBody!!.contains("\"KeyAlgorithm\":\"AES_128\""))
+        assertTrue(createBody!!.contains("\"Encrypt\":true"))
+        assertTrue(createBody!!.contains("\"Sign\":false"))
+
+        val importedArn = gateway.importClearKey(
+            com.paymentcryptography.shared.ImportClearKeyRequest(
+                ClearKeyHex = "00112233445566778899AABBCCDDEEFF",
+                KeyAlgorithm = com.paymentcryptography.shared.model.KeyAlgorithm.AES_128,
+                KeyUsage = com.paymentcryptography.shared.model.KeyUsage.TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY,
+                KeyModesOfUse = com.paymentcryptography.shared.model.KeyModesOfUse(Encrypt = true),
+            ),
+        )
+        assertEquals("arn/imported", importedArn)
+        assertEquals("/_emulator/keys/import-clear", importPath)
+        gateway.close()
+    }
+
     private companion object {
         const val LIST_KEYS_JSON = """{"Keys":[{"KeyArn":"arn/one","KeyCheckValue":"4F713B","Enabled":true,"Exportable":true,"KeyState":"CREATE_COMPLETE","KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","KeyModesOfUse":{"Encrypt":true,"Decrypt":true,"Wrap":false}}}]}"""
         const val GET_KEY_JSON = """{"Key":{"KeyArn":"arn/one","KeyCheckValue":"4F713B","Enabled":true,"Exportable":true,"KeyState":"CREATE_COMPLETE","KeyOrigin":"AWS_PAYMENT_CRYPTOGRAPHY","KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","KeyModesOfUse":{"Encrypt":true,"Decrypt":true}}}}"""

@@ -57,6 +57,31 @@ class KeysControllerTest {
     }
 
     @Test
+    fun `createKey refreshes inventory and opens the new key`() = runBlocking {
+        val gateway = FakeKeyGateway()
+        val controller = KeysController(gateway)
+        val ok = controller.createKey(CreateKeyForm("AES_128", "TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY", setOf("Encrypt"), true, true))
+        assertTrue(ok)
+        assertEquals("arn/new", controller.state.value.selectedArn)
+        assertTrue(controller.state.value.keys.any { it.keyArn == "arn/new" })
+        assertNull(controller.state.value.createError)
+    }
+
+    @Test
+    fun `importClearKey failure surfaces createError and returns false`() = runBlocking {
+        val gateway = FakeKeyGateway().apply { failCreate = true }
+        val controller = KeysController(gateway)
+        val request = com.paymentcryptography.shared.ImportClearKeyRequest(
+            ClearKeyHex = "00", KeyAlgorithm = com.paymentcryptography.shared.model.KeyAlgorithm.AES_128,
+            KeyUsage = com.paymentcryptography.shared.model.KeyUsage.TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY,
+            KeyModesOfUse = com.paymentcryptography.shared.model.KeyModesOfUse(Encrypt = true),
+        )
+        val ok = controller.importClearKey(request)
+        assertNotNull(controller.state.value.createError)
+        assertFalse(ok)
+    }
+
+    @Test
     fun `lifecycle stop updates selected detail`() = runBlocking {
         val controller = KeysController(FakeKeyGateway())
         controller.select("arn/aes")
@@ -67,6 +92,10 @@ class KeysControllerTest {
 
     private class FakeKeyGateway : HsmGateway {
         var fail = false
+        var failCreate = false
+        private val created = mutableListOf<KeyRow>()
+        private val newKey = KeyRow("arn/new", "AES_128", "SYMMETRIC_KEY", "TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY",
+            listOf("Encrypt"), "CREATE_COMPLETE", true, true, "AWS_PAYMENT_CRYPTOGRAPHY", "AABBCC")
 
         private val aes = KeyRow("arn/aes", "AES_128", "SYMMETRIC_KEY", "TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY",
             listOf("Encrypt", "Decrypt"), "CREATE_COMPLETE", true, true, "AWS_PAYMENT_CRYPTOGRAPHY", "4F713B")
@@ -75,12 +104,24 @@ class KeysControllerTest {
 
         override suspend fun listKeys(): List<KeyRow> {
             if (fail) throw RuntimeException("boom")
-            return listOf(aes, ecc)
+            return listOf(aes, ecc) + created
         }
 
         override suspend fun getKeyDetail(keyArn: String): KeyDetail {
-            val key = if (keyArn == "arn/ecc") ecc else aes
+            val key = (listOf(aes, ecc) + created).firstOrNull { it.keyArn == keyArn } ?: aes
             return KeyDetail(key, """{"Key":{"KeyArn":"$keyArn"}}""")
+        }
+
+        override suspend fun createKey(form: CreateKeyForm): KeyDetail {
+            if (failCreate) throw RuntimeException("create failed")
+            created += newKey
+            return KeyDetail(newKey, """{"Key":{"KeyArn":"arn/new"}}""")
+        }
+
+        override suspend fun importClearKey(request: com.paymentcryptography.shared.ImportClearKeyRequest): String {
+            if (failCreate) throw RuntimeException("import failed")
+            created += newKey
+            return "arn/new"
         }
 
         override suspend fun keyLifecycle(operation: String, keyArn: String): KeyDetail {

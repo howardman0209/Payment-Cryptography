@@ -46,16 +46,17 @@ fun KeysScreen(
     onCloseDetail: () -> Unit,
     onRevealMaterial: () -> Unit,
     onLifecycle: (String) -> Unit,
+    onNewKey: () -> Unit,
 ) {
     if (compact && state.detail != null) {
         KeyDetailPanel(state, sensitiveDisplay, onBack = onCloseDetail, onRevealMaterial = onRevealMaterial, onLifecycle = onLifecycle)
         return
     }
     if (compact) {
-        KeyInventory(state, onRefresh, onSelect)
+        KeyInventory(state, onRefresh, onSelect, onNewKey)
     } else {
         Row(Modifier.fillMaxSize()) {
-            KeyInventory(state, onRefresh, onSelect, Modifier.weight(0.42f))
+            KeyInventory(state, onRefresh, onSelect, onNewKey, Modifier.weight(0.42f))
             VerticalDivider(Modifier.fillMaxHeight())
             if (state.detail == null) {
                 EmptyDetail(Modifier.weight(0.58f))
@@ -78,6 +79,7 @@ private fun KeyInventory(
     state: KeysUiState,
     onRefresh: () -> Unit,
     onSelect: (String) -> Unit,
+    onNewKey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
@@ -117,9 +119,10 @@ private fun KeyInventory(
             KeyFilters(family, { family = it }, exportableOnly, { exportableOnly = it }, pendingDeleteOnly, { pendingDeleteOnly = it })
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Button(onClick = onNewKey) { Text("New key") }
                 OutlinedButton(onClick = onRefresh) { Text("Refresh") }
-                Text("${visible.size} of ${state.keys.size} keys", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelMedium)
+                Text("${visible.size} of ${state.keys.size} keys", style = MaterialTheme.typography.labelMedium)
             }
         }
         if (visible.isEmpty() && !state.loading) {

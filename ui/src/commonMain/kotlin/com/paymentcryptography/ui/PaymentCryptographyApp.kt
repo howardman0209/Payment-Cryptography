@@ -74,6 +74,7 @@ fun PaymentCryptographyApp(
     var destination by remember { mutableStateOf(AppDestination.OVERVIEW) }
     var showRevealConfirmation by remember { mutableStateOf(false) }
     var revealConfirmed by remember { mutableStateOf(false) }
+    var showNewKeyDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(serverRunning) {
         if (serverRunning) overviewController.refresh() else overviewController.markServerStopped()
@@ -107,6 +108,14 @@ fun PaymentCryptographyApp(
     }
 
     MaterialTheme {
+        if (showNewKeyDialog) {
+            NewKeyDialog(
+                createError = keysState.createError,
+                onGenerate = { form -> scope.launch { if (keysController.createKey(form)) { showNewKeyDialog = false; destination = AppDestination.KEYS } } },
+                onImport = { request -> scope.launch { if (keysController.importClearKey(request)) { showNewKeyDialog = false; destination = AppDestination.KEYS } } },
+                onDismiss = { showNewKeyDialog = false; keysController.clearCreateError() },
+            )
+        }
         if (showRevealConfirmation) {
             AlertDialog(
                 onDismissRequest = { showRevealConfirmation = false },
@@ -174,6 +183,7 @@ fun PaymentCryptographyApp(
                                 onCloseKey = keysController::closeDetail,
                                 onRevealKeyMaterial = { scope.launch { keysController.setMaterialReveal(true) } },
                                 onKeyLifecycle = { operation -> scope.launch { keysController.lifecycle(operation) } },
+                                onNewKey = { showNewKeyDialog = true },
                                 onNavigate = { destination = it },
                                 compact = false,
                                 modifier = Modifier.weight(1f),
@@ -203,6 +213,7 @@ fun PaymentCryptographyApp(
                                 onCloseKey = keysController::closeDetail,
                                 onRevealKeyMaterial = { scope.launch { keysController.setMaterialReveal(true) } },
                                 onKeyLifecycle = { operation -> scope.launch { keysController.lifecycle(operation) } },
+                                onNewKey = { showNewKeyDialog = true },
                                 onNavigate = { destination = it },
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -355,6 +366,7 @@ private fun DestinationContent(
     onCloseKey: () -> Unit,
     onRevealKeyMaterial: () -> Unit,
     onKeyLifecycle: (String) -> Unit,
+    onNewKey: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -390,6 +402,7 @@ private fun DestinationContent(
                 onCloseDetail = onCloseKey,
                 onRevealMaterial = onRevealKeyMaterial,
                 onLifecycle = onKeyLifecycle,
+                onNewKey = onNewKey,
             )
             else -> PlaceholderScreen(destination)
         }

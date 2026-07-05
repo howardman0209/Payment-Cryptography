@@ -1,6 +1,7 @@
 package com.paymentcryptography.ui
 
 import com.paymentcryptography.shared.ClearKeyMaterial
+import com.paymentcryptography.shared.ImportClearKeyRequest
 import com.paymentcryptography.shared.EmulatorCapability
 import com.paymentcryptography.shared.EmulatorStatus
 import com.paymentcryptography.shared.RequestLogDetail
@@ -24,6 +25,12 @@ interface HsmGateway {
     /** AWS control-plane lifecycle: StartKeyUsage, StopKeyUsage, DeleteKey, RestoreKey. */
     suspend fun keyLifecycle(operation: String, keyArn: String): KeyDetail =
         error("keyLifecycle not supported")
+
+    /** Creates a symmetric key via AWS CreateKey. */
+    suspend fun createKey(form: CreateKeyForm): KeyDetail = error("createKey not supported")
+
+    /** Imports a clear symmetric key via the emulator-only admin endpoint; returns the key ARN. */
+    suspend fun importClearKey(request: ImportClearKeyRequest): String = error("importClearKey not supported")
 
     fun close()
 }

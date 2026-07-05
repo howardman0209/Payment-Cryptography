@@ -19,3 +19,12 @@ data class KeyRow(
 
 /** Full key detail plus the raw AWS GetKey JSON for the wire-representation panel. */
 data class KeyDetail(val key: KeyRow, val awsJson: String)
+
+/** Inputs for creating a symmetric key (AWS CreateKey) or importing a clear one (emulator). */
+data class CreateKeyForm(
+    val algorithm: String,
+    val usage: String,
+    val modes: Set<String>,
+    val exportable: Boolean,
+    val enabled: Boolean,
+)

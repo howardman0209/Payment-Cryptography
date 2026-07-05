@@ -26,8 +26,11 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 class KtorHsmApiClient(
     baseUrl: String,
@@ -79,6 +82,33 @@ class KtorHsmApiClient(
         val body = awsControl(operation, """{"KeyIdentifier":${quote(keyArn)}}""")
         val key = json.parseToJsonElement(body).jsonObject.getValue("Key").jsonObject
         return KeyDetail(parseKeyRow(key, origin = key["KeyOrigin"]?.jsonPrimitive?.contentOrNull ?: ""), prettyJson(key))
+    }
+
+    override suspend fun createKey(form: CreateKeyForm): KeyDetail {
+        val request = buildJsonObject {
+            put("Exportable", form.exportable)
+            put("Enabled", form.enabled)
+            putJsonObject("KeyAttributes") {
+                put("KeyAlgorithm", form.algorithm)
+                put("KeyClass", "SYMMETRIC_KEY")
+                put("KeyUsage", form.usage)
+                putJsonObject("KeyModesOfUse") {
+                    MODE_LABELS.keys.forEach { mode -> put(mode, mode in form.modes) }
+                }
+            }
+        }
+        val body = awsControl("CreateKey", request.toString())
+        val key = json.parseToJsonElement(body).jsonObject.getValue("Key").jsonObject
+        return KeyDetail(parseKeyRow(key, origin = key["KeyOrigin"]?.jsonPrimitive?.contentOrNull ?: ""), prettyJson(key))
+    }
+
+    override suspend fun importClearKey(request: com.paymentcryptography.shared.ImportClearKeyRequest): String {
+        val response = client.post("$rootUrl/_emulator/keys/import-clear") {
+            adminHeaders()
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(com.paymentcryptography.shared.ImportClearKeyRequest.serializer(), request))
+        }
+        return json.parseToJsonElement(response.requireSuccess()).jsonObject.getValue("keyArn").jsonPrimitive.content
     }
 
     override suspend fun fetchRequests(): List<RequestLogSummary> =

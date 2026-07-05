@@ -1,6 +1,7 @@
 package com.paymentcryptography.ui
 
 import com.paymentcryptography.shared.ClearKeyMaterial
+import com.paymentcryptography.shared.ImportClearKeyRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +14,7 @@ data class KeysUiState(
     val material: ClearKeyMaterial? = null,
     val materialNote: String? = null,
     val errorMessage: String? = null,
+    val createError: String? = null,
 )
 
 class KeysController(private val gateway: HsmGateway) {
@@ -78,6 +80,33 @@ class KeysController(private val gateway: HsmGateway) {
         } catch (e: Exception) {
             mutableState.value = mutableState.value.copy(loading = false, errorMessage = e.message ?: "$operation failed")
         }
+    }
+
+    /** Creates a key via AWS CreateKey; returns true and opens the new key on success. */
+    suspend fun createKey(form: CreateKeyForm): Boolean = runCreate {
+        gateway.createKey(form).key.keyArn
+    }
+
+    /** Imports a clear key via the emulator-only endpoint; returns true and opens it on success. */
+    suspend fun importClearKey(request: ImportClearKeyRequest): Boolean = runCreate {
+        gateway.importClearKey(request)
+    }
+
+    private suspend fun runCreate(action: suspend () -> String): Boolean {
+        mutableState.value = mutableState.value.copy(createError = null)
+        return try {
+            val keyArn = action()
+            refresh(silent = true)
+            select(keyArn)
+            true
+        } catch (e: Exception) {
+            mutableState.value = mutableState.value.copy(createError = e.message ?: "The key could not be created")
+            false
+        }
+    }
+
+    fun clearCreateError() {
+        mutableState.value = mutableState.value.copy(createError = null)
     }
 
     fun closeDetail() {
