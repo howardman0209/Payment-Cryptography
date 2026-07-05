@@ -377,7 +377,11 @@ class ControlPlaneService(
         request.KeyMaterial.Tr31KeyBlock?.let { return exportTr31KeyBlock(exportKey, it) }
         request.KeyMaterial.KeyCryptogram?.let { return exportKeyCryptogram(exportKey, it) }
         request.KeyMaterial.Tr34KeyBlock?.let { return exportTr34KeyBlock(exportKey, it) }
-        throw validation("Unsupported export method; Tr31KeyBlock, KeyCryptogram and Tr34KeyBlock are implemented")
+        request.KeyMaterial.DiffieHellmanTr31KeyBlock?.let { return exportDiffieHellman(exportKey, it) }
+        throw validation(
+            "Unsupported export method; Tr31KeyBlock, KeyCryptogram, Tr34KeyBlock and " +
+                "DiffieHellmanTr31KeyBlock are implemented"
+        )
     }
 
     private suspend fun exportTr31KeyBlock(
@@ -492,6 +496,69 @@ class ControlPlaneService(
             WrappingKeyArn = tr34.CertificateAuthorityPublicKeyIdentifier,
             WrappedKeyMaterialFormat = "TR34_KEY_BLOCK",
             KeyMaterial = wrapped,
+            KeyCheckValue = exportKey.keyCheckValue,
+            KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
+        )
+    }
+
+    private suspend fun exportDiffieHellman(
+        exportKey: PaymentKeyEntity,
+        dh: DiffieHellmanTr31KeyBlockExport,
+    ): WrappedKeyJson {
+        if (!KeyAlgorithm.valueOf(exportKey.keyAlgorithm).isSymmetric) {
+            throw validation("DiffieHellmanTr31KeyBlock export supports symmetric keys only")
+        }
+        val eccKey = resolveKey(dh.PrivateKeyIdentifier)
+        if (!KeyAlgorithm.valueOf(eccKey.keyAlgorithm).isEcc || eccKey.publicKeyMaterial == null) {
+            throw validation("PrivateKeyIdentifier ${eccKey.keyArn} is not an ECC key pair")
+        }
+        val sharedInfo = (dh.DerivationData.SharedInformation
+            ?: throw validation("SharedInformation is required")).hexToBytes()
+        val recipientPublic = EccKeyExchange.publicKeyFromCertificatePem(decodeBase64(dh.PublicKeyCertificate))
+        val deriveKeyAlgorithm = KeyAlgorithm.valueOf(dh.DeriveKeyAlgorithm)
+        val kbpkLength = EccKeyExchange.deriveKeyLength(dh.DeriveKeyAlgorithm)
+
+        val privateBytes = keyStore.reveal(eccKey.wrappedKeyMaterial)
+        val kbpk = try {
+            val privateKey = EccKeyExchange.privateKeyFromPkcs8(privateBytes)
+            val sharedSecret = EccKeyExchange.sharedSecret(privateKey, recipientPublic)
+            try {
+                EccKeyExchange.deriveKey(
+                    sharedSecret,
+                    sharedInfo,
+                    dh.KeyDerivationFunction,
+                    dh.KeyDerivationHashAlgorithm,
+                    kbpkLength,
+                )
+            } finally {
+                sharedSecret.fill(0)
+            }
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid ECDH parameters")
+        } catch (e: Exception) {
+            throw validation("ECDH key derivation failed: ${e.message}")
+        } finally {
+            privateBytes.fill(0)
+        }
+
+        val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
+        val keyBlock = try {
+            val header = Tr31Attributes.header(exportKey.toKeyAttributes())
+            when {
+                deriveKeyAlgorithm.isAes -> AesKeyBlock.wrap(kbpk, header, keyMaterial)
+                deriveKeyAlgorithm.isTdes -> TdesKeyBlock.wrap(kbpk, header, keyMaterial)
+                else -> throw validation("Unsupported ECDH derive key algorithm: ${dh.DeriveKeyAlgorithm}")
+            }
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Key block could not be wrapped")
+        } finally {
+            kbpk.fill(0)
+            keyMaterial.fill(0)
+        }
+        return WrappedKeyJson(
+            WrappingKeyArn = eccKey.keyArn,
+            WrappedKeyMaterialFormat = "TR31_KEY_BLOCK",
+            KeyMaterial = keyBlock,
             KeyCheckValue = exportKey.keyCheckValue,
             KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
         )

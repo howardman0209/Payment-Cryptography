@@ -239,10 +239,22 @@ data class Tr34KeyBlockExport(
 )
 
 @Serializable
+data class DiffieHellmanTr31KeyBlockExport(
+    val CertificateAuthorityPublicKeyIdentifier: String,
+    val PrivateKeyIdentifier: String,
+    val PublicKeyCertificate: String,
+    val DeriveKeyAlgorithm: String,
+    val KeyDerivationFunction: String,
+    val KeyDerivationHashAlgorithm: String,
+    val DerivationData: DiffieHellmanDerivationData,
+)
+
+@Serializable
 data class ExportKeyMaterial(
     val Tr31KeyBlock: Tr31KeyBlockExport? = null,
     val KeyCryptogram: KeyCryptogramExport? = null,
     val Tr34KeyBlock: Tr34KeyBlockExport? = null,
+    val DiffieHellmanTr31KeyBlock: DiffieHellmanTr31KeyBlockExport? = null,
 )
 
 @Serializable
