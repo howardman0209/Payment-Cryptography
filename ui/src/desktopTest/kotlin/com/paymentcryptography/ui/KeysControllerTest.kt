@@ -82,6 +82,20 @@ class KeysControllerTest {
     }
 
     @Test
+    fun `alias and tag round trip through the selected key`() = runBlocking {
+        val controller = KeysController(FakeKeyGateway())
+        controller.select("arn/aes")
+        controller.addAlias("alias/pek")
+        controller.addTag("env", "test")
+        assertTrue(controller.state.value.aliases.contains("alias/pek"))
+        assertEquals("test", controller.state.value.tags["env"])
+        controller.removeAlias("alias/pek")
+        controller.removeTag("env")
+        assertTrue(controller.state.value.aliases.isEmpty())
+        assertTrue(controller.state.value.tags.isEmpty())
+    }
+
+    @Test
     fun `lifecycle stop updates selected detail`() = runBlocking {
         val controller = KeysController(FakeKeyGateway())
         controller.select("arn/aes")
@@ -128,6 +142,15 @@ class KeysControllerTest {
             val enabled = operation != "StopKeyUsage"
             return KeyDetail(aes.copy(enabled = enabled), """{"Key":{"KeyArn":"$keyArn"}}""")
         }
+
+        private val aliases = mutableMapOf<String, MutableList<String>>()
+        private val tags = mutableMapOf<String, MutableMap<String, String>>()
+        override suspend fun keyAliases(keyArn: String): List<String> = aliases[keyArn].orEmpty()
+        override suspend fun createAlias(alias: String, keyArn: String) { aliases.getOrPut(keyArn) { mutableListOf() }.add(alias) }
+        override suspend fun deleteAlias(alias: String) { aliases.values.forEach { it.remove(alias) } }
+        override suspend fun keyTags(keyArn: String): Map<String, String> = tags[keyArn].orEmpty()
+        override suspend fun tagKey(keyArn: String, key: String, value: String) { tags.getOrPut(keyArn) { mutableMapOf() }[key] = value }
+        override suspend fun untagKey(keyArn: String, key: String) { tags[keyArn]?.remove(key) }
 
         override suspend fun clearKeyMaterial(keyIdentifier: String, reveal: Boolean): ClearKeyMaterial {
             val raw = "00112233445566778899AABBCCDDEEFF"

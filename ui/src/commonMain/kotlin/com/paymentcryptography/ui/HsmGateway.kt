@@ -32,5 +32,13 @@ interface HsmGateway {
     /** Imports a clear symmetric key via the emulator-only admin endpoint; returns the key ARN. */
     suspend fun importClearKey(request: ImportClearKeyRequest): String = error("importClearKey not supported")
 
+    // Aliases and tags (AWS control plane).
+    suspend fun keyAliases(keyArn: String): List<String> = error("keyAliases not supported")
+    suspend fun createAlias(alias: String, keyArn: String): Unit = error("createAlias not supported")
+    suspend fun deleteAlias(alias: String): Unit = error("deleteAlias not supported")
+    suspend fun keyTags(keyArn: String): Map<String, String> = error("keyTags not supported")
+    suspend fun tagKey(keyArn: String, key: String, value: String): Unit = error("tagKey not supported")
+    suspend fun untagKey(keyArn: String, key: String): Unit = error("untagKey not supported")
+
     fun close()
 }

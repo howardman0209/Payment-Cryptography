@@ -47,9 +47,14 @@ fun KeysScreen(
     onRevealMaterial: () -> Unit,
     onLifecycle: (String) -> Unit,
     onNewKey: () -> Unit,
+    onAddAlias: (String) -> Unit,
+    onRemoveAlias: (String) -> Unit,
+    onAddTag: (String, String) -> Unit,
+    onRemoveTag: (String) -> Unit,
 ) {
+    val detailActions = KeyDetailActions(onRevealMaterial, onLifecycle, onAddAlias, onRemoveAlias, onAddTag, onRemoveTag)
     if (compact && state.detail != null) {
-        KeyDetailPanel(state, sensitiveDisplay, onBack = onCloseDetail, onRevealMaterial = onRevealMaterial, onLifecycle = onLifecycle)
+        KeyDetailPanel(state, sensitiveDisplay, onBack = onCloseDetail, actions = detailActions)
         return
     }
     if (compact) {
@@ -61,11 +66,20 @@ fun KeysScreen(
             if (state.detail == null) {
                 EmptyDetail(Modifier.weight(0.58f))
             } else {
-                KeyDetailPanel(state, sensitiveDisplay, onBack = null, onRevealMaterial = onRevealMaterial, onLifecycle = onLifecycle, modifier = Modifier.weight(0.58f))
+                KeyDetailPanel(state, sensitiveDisplay, onBack = null, actions = detailActions, modifier = Modifier.weight(0.58f))
             }
         }
     }
 }
+
+private class KeyDetailActions(
+    val onRevealMaterial: () -> Unit,
+    val onLifecycle: (String) -> Unit,
+    val onAddAlias: (String) -> Unit,
+    val onRemoveAlias: (String) -> Unit,
+    val onAddTag: (String, String) -> Unit,
+    val onRemoveTag: (String) -> Unit,
+)
 
 private enum class AlgorithmFamily(val label: String, val prefixes: List<String>) {
     AES("AES", listOf("AES")),
@@ -188,8 +202,7 @@ private fun KeyDetailPanel(
     state: KeysUiState,
     sensitiveDisplay: SensitiveDisplayState,
     onBack: (() -> Unit)?,
-    onRevealMaterial: () -> Unit,
-    onLifecycle: (String) -> Unit,
+    actions: KeyDetailActions,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.detail ?: return
@@ -214,9 +227,11 @@ private fun KeyDetailPanel(
                 Field("Enabled", key.enabled.toString())
                 Field("Exportable", key.exportable.toString())
                 Field("Origin", key.origin.ifEmpty { "—" })
-                LifecycleActions(key, enabled = !state.loading, onLifecycle = onLifecycle)
+                LifecycleActions(key, enabled = !state.loading, onLifecycle = actions.onLifecycle)
             }
         }
+        item { AliasesCard(state.aliases, actions.onAddAlias, actions.onRemoveAlias) }
+        item { TagsCard(state.tags, actions.onAddTag, actions.onRemoveTag) }
         item {
             DetailCard("Key check value") {
                 Field("KCV", key.keyCheckValue, mono = true)
@@ -242,7 +257,7 @@ private fun KeyDetailPanel(
                     globallyRevealed = sensitiveDisplay.revealAll,
                     maskGeneration = sensitiveDisplay.maskGeneration,
                     rawAvailable = material.revealed,
-                    onRevealData = onRevealMaterial,
+                    onRevealData = actions.onRevealMaterial,
                 )
             }
             item {
@@ -251,7 +266,7 @@ private fun KeyDetailPanel(
                     globallyRevealed = sensitiveDisplay.revealAll,
                     maskGeneration = sensitiveDisplay.maskGeneration,
                     rawAvailable = material.revealed,
-                    onRevealData = onRevealMaterial,
+                    onRevealData = actions.onRevealMaterial,
                 )
             }
         }
@@ -278,6 +293,49 @@ private fun LifecycleActions(key: KeyRow, enabled: Boolean, onLifecycle: (String
             OutlinedButton(onClick = { onLifecycle("RestoreKey") }, enabled = enabled) { Text("Restore") }
         } else {
             OutlinedButton(onClick = { onLifecycle("DeleteKey") }, enabled = enabled) { Text("Schedule delete") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AliasesCard(aliases: List<String>, onAdd: (String) -> Unit, onRemove: (String) -> Unit) {
+    var newAlias by remember { mutableStateOf("alias/") }
+    DetailCard("Aliases") {
+        if (aliases.isEmpty()) Text("No aliases.", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            aliases.forEach { alias ->
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(alias, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = { onRemove(alias) }) { Text("×") }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(newAlias, { newAlias = it.trim() }, label = { Text("alias/name") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { if (newAlias.length > "alias/".length) { onAdd(newAlias); newAlias = "alias/" } }) { Text("Add") }
+        }
+    }
+}
+
+@Composable
+private fun TagsCard(tags: Map<String, String>, onAdd: (String, String) -> Unit, onRemove: (String) -> Unit) {
+    var tagKey by remember { mutableStateOf("") }
+    var tagValue by remember { mutableStateOf("") }
+    DetailCard("Tags") {
+        if (tags.isEmpty()) Text("No tags.", style = MaterialTheme.typography.bodySmall)
+        tags.forEach { (key, value) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$key = $value", Modifier.weight(1f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { onRemove(key) }) { Text("Remove") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(tagKey, { tagKey = it }, label = { Text("Key") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(tagValue, { tagValue = it }, label = { Text("Value") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { if (tagKey.isNotBlank()) { onAdd(tagKey, tagValue); tagKey = ""; tagValue = "" } }) { Text("Add") }
         }
     }
 }

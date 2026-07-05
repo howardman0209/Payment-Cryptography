@@ -13,6 +13,8 @@ data class KeysUiState(
     val detail: KeyDetail? = null,
     val material: ClearKeyMaterial? = null,
     val materialNote: String? = null,
+    val aliases: List<String> = emptyList(),
+    val tags: Map<String, String> = emptyMap(),
     val errorMessage: String? = null,
     val createError: String? = null,
 )
@@ -40,7 +42,8 @@ class KeysController(private val gateway: HsmGateway) {
 
     suspend fun select(keyArn: String, reveal: Boolean = false) {
         mutableState.value = mutableState.value.copy(
-            loading = true, selectedArn = keyArn, detail = null, material = null, materialNote = null, errorMessage = null,
+            loading = true, selectedArn = keyArn, detail = null, material = null, materialNote = null,
+            aliases = emptyList(), tags = emptyMap(), errorMessage = null,
         )
         mutableState.value = try {
             val detail = gateway.getKeyDetail(keyArn)
@@ -51,9 +54,35 @@ class KeysController(private val gateway: HsmGateway) {
                 material = material,
                 materialNote = if (detail.key.isSymmetric) null
                 else "Private key material of an asymmetric key pair is never exposed. Only its public certificate is available.",
+                aliases = gateway.keyAliases(keyArn),
+                tags = gateway.keyTags(keyArn),
             )
         } catch (e: Exception) {
             mutableState.value.copy(loading = false, errorMessage = e.message ?: "Key detail could not be loaded")
+        }
+    }
+
+    private suspend fun reloadAliasesAndTags() {
+        val arn = mutableState.value.selectedArn ?: return
+        try {
+            mutableState.value = mutableState.value.copy(aliases = gateway.keyAliases(arn), tags = gateway.keyTags(arn))
+        } catch (e: Exception) {
+            mutableState.value = mutableState.value.copy(errorMessage = e.message ?: "Aliases and tags could not be refreshed")
+        }
+    }
+
+    suspend fun addAlias(alias: String) = mutate { gateway.createAlias(alias, it) }
+    suspend fun removeAlias(alias: String) = mutate { gateway.deleteAlias(alias) }
+    suspend fun addTag(key: String, value: String) = mutate { gateway.tagKey(it, key, value) }
+    suspend fun removeTag(key: String) = mutate { gateway.untagKey(it, key) }
+
+    private suspend fun mutate(action: suspend (keyArn: String) -> Unit) {
+        val arn = mutableState.value.selectedArn ?: return
+        try {
+            action(arn)
+            reloadAliasesAndTags()
+        } catch (e: Exception) {
+            mutableState.value = mutableState.value.copy(errorMessage = e.message ?: "The change could not be applied")
         }
     }
 

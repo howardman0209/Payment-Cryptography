@@ -111,6 +111,37 @@ class KtorHsmApiClient(
         return json.parseToJsonElement(response.requireSuccess()).jsonObject.getValue("keyArn").jsonPrimitive.content
     }
 
+    override suspend fun keyAliases(keyArn: String): List<String> {
+        val body = awsControl("ListAliases", "{}")
+        return json.parseToJsonElement(body).jsonObject.getValue("Aliases").jsonArray
+            .map { it.jsonObject }
+            .filter { it["KeyArn"]?.jsonPrimitive?.contentOrNull == keyArn }
+            .map { it.getValue("AliasName").jsonPrimitive.content }
+    }
+
+    override suspend fun createAlias(alias: String, keyArn: String) {
+        awsControl("CreateAlias", """{"AliasName":${quote(alias)},"KeyArn":${quote(keyArn)}}""")
+    }
+
+    override suspend fun deleteAlias(alias: String) {
+        awsControl("DeleteAlias", """{"AliasName":${quote(alias)}}""")
+    }
+
+    override suspend fun keyTags(keyArn: String): Map<String, String> {
+        val body = awsControl("ListTagsForResource", """{"ResourceArn":${quote(keyArn)}}""")
+        return json.parseToJsonElement(body).jsonObject.getValue("Tags").jsonArray
+            .map { it.jsonObject }
+            .associate { it.getValue("Key").jsonPrimitive.content to it.getValue("Value").jsonPrimitive.content }
+    }
+
+    override suspend fun tagKey(keyArn: String, key: String, value: String) {
+        awsControl("TagResource", """{"ResourceArn":${quote(keyArn)},"Tags":[{"Key":${quote(key)},"Value":${quote(value)}}]}""")
+    }
+
+    override suspend fun untagKey(keyArn: String, key: String) {
+        awsControl("UntagResource", """{"ResourceArn":${quote(keyArn)},"TagKeys":[${quote(key)}]}""")
+    }
+
     override suspend fun fetchRequests(): List<RequestLogSummary> =
         getAdmin("/_emulator/requests").decode<RequestLogList>().requests
 
