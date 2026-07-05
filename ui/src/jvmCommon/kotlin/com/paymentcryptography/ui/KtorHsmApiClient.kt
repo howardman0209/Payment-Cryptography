@@ -1,11 +1,17 @@
 package com.paymentcryptography.ui
 
+import com.paymentcryptography.shared.ClearKeyMaterial
 import com.paymentcryptography.shared.EmulatorCapabilities
 import com.paymentcryptography.shared.EmulatorCapability
 import com.paymentcryptography.shared.EmulatorStatus
 import com.paymentcryptography.shared.RequestLogDetail
 import com.paymentcryptography.shared.RequestLogList
 import com.paymentcryptography.shared.RequestLogSummary
+import io.ktor.http.encodeURLPathPart
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -18,6 +24,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -30,6 +37,7 @@ class KtorHsmApiClient(
 
     private val rootUrl = baseUrl.trimEnd('/')
     private val json = Json { ignoreUnknownKeys = true }
+    private val prettyPrinter = Json { prettyPrint = true }
 
     override suspend fun fetchStatus(): EmulatorStatus =
         getAdmin("/_emulator/status").decode()
@@ -45,6 +53,26 @@ class KtorHsmApiClient(
         }
         val body = response.requireSuccess()
         return json.parseToJsonElement(body).jsonObject.getValue("Keys").jsonArray.size
+    }
+
+    override suspend fun listKeys(): List<KeyRow> {
+        val body = awsControl("ListKeys", "{}")
+        return json.parseToJsonElement(body).jsonObject.getValue("Keys").jsonArray
+            .map { parseKeyRow(it.jsonObject, origin = "") }
+    }
+
+    override suspend fun getKeyDetail(keyArn: String): KeyDetail {
+        val body = awsControl("GetKey", """{"KeyIdentifier":${quote(keyArn)}}""")
+        val key = json.parseToJsonElement(body).jsonObject.getValue("Key").jsonObject
+        return KeyDetail(parseKeyRow(key, origin = key["KeyOrigin"]?.jsonPrimitive?.contentOrNull ?: ""), prettyJson(key))
+    }
+
+    override suspend fun clearKeyMaterial(keyIdentifier: String, reveal: Boolean): ClearKeyMaterial {
+        val response = client.get("$rootUrl/_emulator/keys/${keyIdentifier.encodeURLPathPart()}/material") {
+            adminHeaders()
+            if (reveal) parameter("reveal", true)
+        }
+        return response.requireSuccess().decode()
     }
 
     override suspend fun fetchRequests(): List<RequestLogSummary> =
@@ -63,6 +91,40 @@ class KtorHsmApiClient(
     }
 
     override fun close() = client.close()
+
+    private suspend fun awsControl(operation: String, body: String): String {
+        val response = client.post(rootUrl) {
+            header("X-Amz-Target", "PaymentCryptographyControlPlane.$operation")
+            contentType(ContentType("application", "x-amz-json-1.0"))
+            setBody(body)
+        }
+        return response.requireSuccess()
+    }
+
+    private fun parseKeyRow(key: JsonObject, origin: String): KeyRow {
+        val attributes = key.getValue("KeyAttributes").jsonObject
+        val modes = attributes.getValue("KeyModesOfUse").jsonObject
+        val modeNames = MODE_LABELS.filter { (field, _) -> modes[field]?.jsonPrimitive?.boolean == true }
+            .map { it.value }
+        return KeyRow(
+            keyArn = key.getValue("KeyArn").jsonPrimitive.content,
+            algorithm = attributes.getValue("KeyAlgorithm").jsonPrimitive.content,
+            keyClass = attributes.getValue("KeyClass").jsonPrimitive.content,
+            usage = attributes.getValue("KeyUsage").jsonPrimitive.content,
+            modes = modeNames,
+            state = key["KeyState"]?.jsonPrimitive?.contentOrNull ?: "CREATE_COMPLETE",
+            enabled = key["Enabled"]?.jsonPrimitive?.boolean ?: false,
+            exportable = key["Exportable"]?.jsonPrimitive?.boolean ?: false,
+            origin = origin,
+            keyCheckValue = key["KeyCheckValue"]?.jsonPrimitive?.contentOrNull ?: "",
+        )
+    }
+
+    private fun prettyJson(element: JsonObject): String = prettyPrinter.encodeToString(
+        kotlinx.serialization.json.JsonElement.serializer(), element,
+    )
+
+    private fun quote(value: String): String = prettyPrinter.encodeToString(String.serializer(), value)
 
     private suspend fun getAdmin(path: String): String {
         val response = client.get(rootUrl + path) {
@@ -85,4 +147,12 @@ class KtorHsmApiClient(
     }
 
     private inline fun <reified T> String.decode(): T = json.decodeFromString(this)
+
+    private companion object {
+        val MODE_LABELS = linkedMapOf(
+            "Encrypt" to "Encrypt", "Decrypt" to "Decrypt", "Wrap" to "Wrap", "Unwrap" to "Unwrap",
+            "Generate" to "Generate", "Verify" to "Verify", "Sign" to "Sign",
+            "DeriveKey" to "DeriveKey", "NoRestrictions" to "NoRestrictions",
+        )
+    }
 }

@@ -65,6 +65,8 @@ fun PaymentCryptographyApp(
     val overviewState by overviewController.state.collectAsState()
     val requestLogController = remember(gateway) { RequestLogController(gateway) }
     val requestLogState by requestLogController.state.collectAsState()
+    val keysController = remember(gateway) { KeysController(gateway) }
+    val keysState by keysController.state.collectAsState()
     val sensitiveDisplayController = remember { SensitiveDisplayController() }
     val sensitiveDisplay by sensitiveDisplayController.state.collectAsState()
     val serverRunning by serverControl.isRunning.collectAsState()
@@ -84,8 +86,16 @@ fun PaymentCryptographyApp(
             delay(2_000)
         }
     }
+    LaunchedEffect(destination, serverRunning) {
+        if (destination != AppDestination.KEYS || !serverRunning) return@LaunchedEffect
+        while (true) {
+            keysController.refresh(silent = keysState.keys.isNotEmpty())
+            delay(3_000)
+        }
+    }
     LaunchedEffect(sensitiveDisplay.revealAll) {
         requestLogController.setSelectedReveal(sensitiveDisplay.revealAll)
+        keysController.setMaterialReveal(sensitiveDisplay.revealAll)
     }
     DisposableEffect(gateway) {
         onDispose(gateway::close)
@@ -144,6 +154,7 @@ fun PaymentCryptographyApp(
                                 serverControl = serverControl,
                                 overviewState = overviewState,
                                 requestLogState = requestLogState,
+                                keysState = keysState,
                                 sensitiveDisplay = sensitiveDisplay,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
                                 onRefreshRequests = { scope.launch { requestLogController.refresh() } },
@@ -153,6 +164,10 @@ fun PaymentCryptographyApp(
                                 onCloseRequest = requestLogController::closeDetail,
                                 onRevealRequest = { scope.launch { requestLogController.setSelectedReveal(true) } },
                                 onClearRequests = { scope.launch { requestLogController.clear() } },
+                                onRefreshKeys = { scope.launch { keysController.refresh() } },
+                                onSelectKey = { arn -> scope.launch { keysController.select(arn, sensitiveDisplay.revealAll) } },
+                                onCloseKey = keysController::closeDetail,
+                                onRevealKeyMaterial = { scope.launch { keysController.setMaterialReveal(true) } },
                                 onNavigate = { destination = it },
                                 compact = false,
                                 modifier = Modifier.weight(1f),
@@ -167,6 +182,7 @@ fun PaymentCryptographyApp(
                                 serverControl = serverControl,
                                 overviewState = overviewState,
                                 requestLogState = requestLogState,
+                                keysState = keysState,
                                 sensitiveDisplay = sensitiveDisplay,
                                 onRefresh = { scope.launch { overviewController.refresh() } },
                                 onRefreshRequests = { scope.launch { requestLogController.refresh() } },
@@ -176,6 +192,10 @@ fun PaymentCryptographyApp(
                                 onCloseRequest = requestLogController::closeDetail,
                                 onRevealRequest = { scope.launch { requestLogController.setSelectedReveal(true) } },
                                 onClearRequests = { scope.launch { requestLogController.clear() } },
+                                onRefreshKeys = { scope.launch { keysController.refresh() } },
+                                onSelectKey = { arn -> scope.launch { keysController.select(arn, sensitiveDisplay.revealAll) } },
+                                onCloseKey = keysController::closeDetail,
+                                onRevealKeyMaterial = { scope.launch { keysController.setMaterialReveal(true) } },
                                 onNavigate = { destination = it },
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -315,6 +335,7 @@ private fun DestinationContent(
     serverControl: ServerControl,
     overviewState: OverviewUiState,
     requestLogState: RequestLogUiState,
+    keysState: KeysUiState,
     sensitiveDisplay: SensitiveDisplayState,
     onRefresh: () -> Unit,
     onRefreshRequests: () -> Unit,
@@ -322,6 +343,10 @@ private fun DestinationContent(
     onCloseRequest: () -> Unit,
     onRevealRequest: () -> Unit,
     onClearRequests: () -> Unit,
+    onRefreshKeys: () -> Unit,
+    onSelectKey: (String) -> Unit,
+    onCloseKey: () -> Unit,
+    onRevealKeyMaterial: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -347,6 +372,15 @@ private fun DestinationContent(
                 onRevealData = onRevealRequest,
                 onClear = onClearRequests,
                 onOpenOperations = { onNavigate(AppDestination.OPERATIONS) },
+            )
+            AppDestination.KEYS -> KeysScreen(
+                state = keysState,
+                compact = compact,
+                sensitiveDisplay = sensitiveDisplay,
+                onRefresh = onRefreshKeys,
+                onSelect = onSelectKey,
+                onCloseDetail = onCloseKey,
+                onRevealMaterial = onRevealKeyMaterial,
             )
             else -> PlaceholderScreen(destination)
         }

@@ -1,0 +1,73 @@
+package com.paymentcryptography.ui
+
+import com.paymentcryptography.shared.ClearKeyMaterial
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class KeysUiState(
+    val loading: Boolean = false,
+    val keys: List<KeyRow> = emptyList(),
+    val selectedArn: String? = null,
+    val detail: KeyDetail? = null,
+    val material: ClearKeyMaterial? = null,
+    val materialNote: String? = null,
+    val errorMessage: String? = null,
+)
+
+class KeysController(private val gateway: HsmGateway) {
+
+    private val mutableState = MutableStateFlow(KeysUiState())
+    val state: StateFlow<KeysUiState> = mutableState.asStateFlow()
+
+    /** Reloads the inventory. Background polling passes [silent] = true (see RequestLogController). */
+    suspend fun refresh(silent: Boolean = false) {
+        if (!silent) mutableState.value = mutableState.value.copy(loading = true, errorMessage = null)
+        try {
+            val keys = gateway.listKeys()
+            mutableState.value = mutableState.value.copy(loading = false, keys = keys, errorMessage = null)
+        } catch (e: Exception) {
+            if (!silent) {
+                mutableState.value = mutableState.value.copy(
+                    loading = false,
+                    errorMessage = e.message ?: "Keys could not be loaded",
+                )
+            }
+        }
+    }
+
+    suspend fun select(keyArn: String, reveal: Boolean = false) {
+        mutableState.value = mutableState.value.copy(
+            loading = true, selectedArn = keyArn, detail = null, material = null, materialNote = null, errorMessage = null,
+        )
+        mutableState.value = try {
+            val detail = gateway.getKeyDetail(keyArn)
+            val material = if (detail.key.isSymmetric) gateway.clearKeyMaterial(keyArn, reveal) else null
+            mutableState.value.copy(
+                loading = false,
+                detail = detail,
+                material = material,
+                materialNote = if (detail.key.isSymmetric) null
+                else "Private key material of an asymmetric key pair is never exposed. Only its public certificate is available.",
+            )
+        } catch (e: Exception) {
+            mutableState.value.copy(loading = false, errorMessage = e.message ?: "Key detail could not be loaded")
+        }
+    }
+
+    /** Reloads the selected key's clear material with reveal on/off. */
+    suspend fun setMaterialReveal(reveal: Boolean) {
+        val arn = mutableState.value.selectedArn ?: return
+        val detail = mutableState.value.detail ?: return
+        if (!detail.key.isSymmetric) return
+        mutableState.value = try {
+            mutableState.value.copy(material = gateway.clearKeyMaterial(arn, reveal))
+        } catch (e: Exception) {
+            mutableState.value.copy(errorMessage = e.message ?: "Clear key material could not be loaded")
+        }
+    }
+
+    fun closeDetail() {
+        mutableState.value = mutableState.value.copy(selectedArn = null, detail = null, material = null, materialNote = null)
+    }
+}

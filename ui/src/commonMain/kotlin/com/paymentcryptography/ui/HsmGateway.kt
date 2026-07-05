@@ -1,5 +1,6 @@
 package com.paymentcryptography.ui
 
+import com.paymentcryptography.shared.ClearKeyMaterial
 import com.paymentcryptography.shared.EmulatorCapability
 import com.paymentcryptography.shared.EmulatorStatus
 import com.paymentcryptography.shared.RequestLogDetail
@@ -12,5 +13,13 @@ interface HsmGateway {
     suspend fun fetchRequests(): List<RequestLogSummary>
     suspend fun fetchRequest(requestId: String, reveal: Boolean = false): RequestLogDetail
     suspend fun clearRequests()
+
+    // Key management (M8.2). Default bodies keep test fakes that don't exercise
+    // keys compiling; KtorHsmApiClient provides the real implementations.
+    suspend fun listKeys(): List<KeyRow> = error("listKeys not supported")
+    suspend fun getKeyDetail(keyArn: String): KeyDetail = error("getKeyDetail not supported")
+    suspend fun clearKeyMaterial(keyIdentifier: String, reveal: Boolean): ClearKeyMaterial =
+        error("clearKeyMaterial not supported")
+
     fun close()
 }

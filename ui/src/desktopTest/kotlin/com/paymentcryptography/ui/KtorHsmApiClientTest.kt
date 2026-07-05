@@ -90,7 +90,39 @@ class KtorHsmApiClientTest {
         gateway.close()
     }
 
+    @Test
+    fun `parses AWS ListKeys GetKey and admin clear-key material`() = runBlocking {
+        val engine = MockEngine { request ->
+            val body = when {
+                request.url.encodedPath == "" && request.headers["X-Amz-Target"]?.endsWith("ListKeys") == true -> LIST_KEYS_JSON
+                request.url.encodedPath == "" && request.headers["X-Amz-Target"]?.endsWith("GetKey") == true -> GET_KEY_JSON
+                request.url.encodedPath.endsWith("/material") -> MATERIAL_JSON
+                else -> error("Unexpected: ${request.url}")
+            }
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val gateway = KtorHsmApiClient("http://localhost:8080", "test-token", HttpClient(engine))
+
+        val keys = gateway.listKeys()
+        assertEquals(1, keys.size)
+        assertEquals("AES_128", keys[0].algorithm)
+        assertEquals(listOf("Encrypt", "Decrypt"), keys[0].modes)
+        assertEquals("4F713B", keys[0].keyCheckValue)
+
+        val detail = gateway.getKeyDetail("arn/one")
+        assertEquals("AWS_PAYMENT_CRYPTOGRAPHY", detail.key.origin)
+        assertTrue(detail.awsJson.contains("KeyArn"))
+
+        val material = gateway.clearKeyMaterial("arn/one", reveal = true)
+        assertTrue(material.revealed)
+        assertEquals("00112233445566778899AABBCCDDEEFF", material.clearKey.rawValue)
+        gateway.close()
+    }
+
     private companion object {
+        const val LIST_KEYS_JSON = """{"Keys":[{"KeyArn":"arn/one","KeyCheckValue":"4F713B","Enabled":true,"Exportable":true,"KeyState":"CREATE_COMPLETE","KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","KeyModesOfUse":{"Encrypt":true,"Decrypt":true,"Wrap":false}}}]}"""
+        const val GET_KEY_JSON = """{"Key":{"KeyArn":"arn/one","KeyCheckValue":"4F713B","Enabled":true,"Exportable":true,"KeyState":"CREATE_COMPLETE","KeyOrigin":"AWS_PAYMENT_CRYPTOGRAPHY","KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY","KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","KeyModesOfUse":{"Encrypt":true,"Decrypt":true}}}}"""
+        const val MATERIAL_JSON = """{"keyArn":"arn/one","keyAlgorithm":"AES_128","keyClass":"SYMMETRIC_KEY","keyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY","keyCheckValue":"4F713B","keyCheckValueAlgorithm":"CMAC","exportable":true,"origin":"AWS_PAYMENT_CRYPTOGRAPHY","clearKey":{"label":"Clear key material","rawValue":"00112233445566778899AABBCCDDEEFF","maskedValue":"<masked>","sensitivity":"SECRET_KEY_MATERIAL","byteLength":16,"fingerprint":"ABC","productionExplanation":"x"},"wrappedKey":{"label":"Wrapped at rest","rawValue":"AABB","maskedValue":"<masked>","sensitivity":"SECRET_KEY_MATERIAL","byteLength":2,"fingerprint":"DEF","productionExplanation":"y"},"revealed":true}"""
         const val STATUS_JSON = """
             {
               "running": true,
