@@ -147,7 +147,11 @@ private fun RequestList(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        // Only on the initial load; the list polls every 2s, and showing the
+        // indeterminate bar on every silent refresh made the panel flash.
+        if (state.loading && state.requests.isEmpty()) {
+            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
         state.errorMessage?.let { message ->
             item {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
