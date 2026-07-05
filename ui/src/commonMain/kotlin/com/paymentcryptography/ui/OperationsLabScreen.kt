@@ -42,6 +42,7 @@ fun OperationsLabScreen(
     onSetOperation: (LabOperation) -> Unit,
     onRun: (OperationInputs) -> Unit,
     onOpenRequest: (String) -> Unit,
+    onRevealTrace: () -> Unit,
 ) {
     var inputs by remember { mutableStateOf(OperationInputs(keyArn = "")) }
     val operation = state.operation
@@ -127,6 +128,50 @@ fun OperationsLabScreen(
         state.result?.let { result ->
             item { ResultPanel(operation, result, sensitiveDisplay, onOpenRequest) }
         }
+        state.trace?.let { trace ->
+            item { TracePanel(trace, onRevealTrace) }
+        }
+    }
+}
+
+@Composable
+private fun TracePanel(trace: com.paymentcryptography.shared.CryptoTrace, onRevealTrace: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Crypto trace", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (!trace.revealed) {
+                OutlinedButton(onClick = onRevealTrace) { Text("Reveal secrets") }
+            }
+        }
+        Text(
+            "Step-by-step view of what happened inside the HSM. In production these clear values never leave the security boundary.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        trace.steps.forEach { step -> TraceStepCard(step) }
+    }
+}
+
+@Composable
+private fun TraceStepCard(step: com.paymentcryptography.shared.CryptoTraceStep) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${step.sequence}. ${step.title}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (step.explanation.isNotBlank()) Text(step.explanation, style = MaterialTheme.typography.bodySmall)
+            step.inputs.forEach { TraceValueRow("in", it) }
+            step.outputs.forEach { TraceValueRow("out", it) }
+            if (step.algorithmReference.isNotBlank()) {
+                Text("Reference: ${step.algorithmReference}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TraceValueRow(direction: String, value: com.paymentcryptography.shared.SensitiveValue) {
+    val shown = if (value.rawValue.isNotEmpty()) value.rawValue else value.maskedValue
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("$direction ${value.label}:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+        Text(shown, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }
 

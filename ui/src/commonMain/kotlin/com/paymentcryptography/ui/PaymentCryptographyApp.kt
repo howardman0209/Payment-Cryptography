@@ -205,6 +205,7 @@ fun PaymentCryptographyApp(
                                     destination = AppDestination.REQUEST_LOG
                                     scope.launch { requestLogController.select(id, sensitiveDisplay.revealAll) }
                                 },
+                                onRevealTrace = { scope.launch { operationsController.revealTrace() } },
                                 onNavigate = { destination = it },
                                 compact = false,
                                 modifier = Modifier.weight(1f),
@@ -246,6 +247,7 @@ fun PaymentCryptographyApp(
                                     destination = AppDestination.REQUEST_LOG
                                     scope.launch { requestLogController.select(id, sensitiveDisplay.revealAll) }
                                 },
+                                onRevealTrace = { scope.launch { operationsController.revealTrace() } },
                                 onNavigate = { destination = it },
                                 compact = true,
                                 modifier = Modifier.weight(1f),
@@ -407,6 +409,7 @@ private fun DestinationContent(
     onSetOperation: (LabOperation) -> Unit,
     onRunOperation: (OperationInputs) -> Unit,
     onOpenLabRequest: (String) -> Unit,
+    onRevealTrace: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -454,6 +457,7 @@ private fun DestinationContent(
                 onSetOperation = onSetOperation,
                 onRun = onRunOperation,
                 onOpenRequest = onOpenLabRequest,
+                onRevealTrace = onRevealTrace,
             )
             else -> PlaceholderScreen(destination)
         }

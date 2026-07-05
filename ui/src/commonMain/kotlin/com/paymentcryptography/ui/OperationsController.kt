@@ -26,6 +26,7 @@ data class OperationsUiState(
     val operation: LabOperation = LabOperation.ENCRYPT,
     val running: Boolean = false,
     val result: OperationResult? = null,
+    val trace: com.paymentcryptography.shared.CryptoTrace? = null,
     val errorMessage: String? = null,
 )
 
@@ -35,7 +36,7 @@ class OperationsController(private val gateway: HsmGateway) {
     val state: StateFlow<OperationsUiState> = mutableState.asStateFlow()
 
     fun setOperation(operation: LabOperation) {
-        mutableState.value = mutableState.value.copy(operation = operation, result = null)
+        mutableState.value = mutableState.value.copy(operation = operation, result = null, trace = null)
     }
 
     suspend fun refreshKeys(silent: Boolean = false) {
@@ -48,21 +49,29 @@ class OperationsController(private val gateway: HsmGateway) {
         }
     }
 
-    /** Builds and runs the operation, exposing the request id and raw request/response. */
+    /** Builds and runs the operation, exposing the request id, raw request/response, and a masked crypto trace. */
     suspend fun run(inputs: OperationInputs) {
         val operation = mutableState.value.operation
-        mutableState.value = mutableState.value.copy(running = true, errorMessage = null)
+        mutableState.value = mutableState.value.copy(running = true, errorMessage = null, trace = null)
         mutableState.value = try {
             val (call, json, primary) = buildRequest(operation, inputs)
             val result = gateway.runDataOperation(call, json, primary.first, primary.second)
-            mutableState.value.copy(running = false, result = result)
+            val trace = result.requestId?.let { runCatching { gateway.fetchCryptoTrace(it, reveal = false) }.getOrNull() }
+            mutableState.value.copy(running = false, result = result, trace = trace)
         } catch (e: Exception) {
             mutableState.value.copy(running = false, errorMessage = e.message ?: "The operation could not be run")
         }
     }
 
+    /** Re-fetches the current trace with secret values revealed. */
+    suspend fun revealTrace() {
+        val requestId = mutableState.value.result?.requestId ?: return
+        val revealed = runCatching { gateway.fetchCryptoTrace(requestId, reveal = true) }.getOrNull()
+        if (revealed != null) mutableState.value = mutableState.value.copy(trace = revealed)
+    }
+
     fun clearResult() {
-        mutableState.value = mutableState.value.copy(result = null, errorMessage = null)
+        mutableState.value = mutableState.value.copy(result = null, trace = null, errorMessage = null)
     }
 
     private fun buildRequest(

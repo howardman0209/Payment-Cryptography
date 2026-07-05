@@ -7,6 +7,7 @@ import com.paymentcryptography.shared.RequestLogSummary
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class OperationsControllerTest {
@@ -51,6 +52,23 @@ class OperationsControllerTest {
         assertTrue(gateway.lastJson!!.contains("OutgoingEncryptionAttributes"))
     }
 
+    @Test
+    fun `run fetches a masked trace and revealTrace re-fetches it revealed`() = runBlocking {
+        val gateway = RecordingGateway()
+        val controller = OperationsController(gateway)
+        controller.run(OperationInputs(keyArn = "arn/dek", mode = "ECB", data = "00112233445566778899AABBCCDDEEFF"))
+
+        val masked = controller.state.value.trace!!
+        assertEquals("req-1", masked.requestId)
+        assertFalse(masked.revealed)
+        assertEquals("", masked.steps.single().inputs.single().rawValue)
+
+        controller.revealTrace()
+        val revealed = controller.state.value.trace!!
+        assertTrue(revealed.revealed)
+        assertEquals("AABBCC", revealed.steps.single().inputs.single().rawValue)
+    }
+
     private class RecordingGateway : HsmGateway {
         var lastCall: DataOperationCall? = null
         var lastJson: String? = null
@@ -61,6 +79,26 @@ class OperationsControllerTest {
             lastJson = requestJson
             lastPrimaryField = primaryField
             return OperationResult("req-1", primaryLabel, if (primaryField.isEmpty()) "" else "DEADBEEF", requestJson, "{}", 200, null)
+        }
+
+        override suspend fun fetchCryptoTrace(requestId: String, reveal: Boolean): com.paymentcryptography.shared.CryptoTrace {
+            val key = com.paymentcryptography.shared.SensitiveValue(
+                label = "Clear key",
+                rawValue = if (reveal) "AABBCC" else "",
+                maskedValue = "<masked>",
+                sensitivity = com.paymentcryptography.shared.Sensitivity.SECRET_KEY_MATERIAL,
+                byteLength = 3,
+                fingerprint = "",
+                productionExplanation = "",
+            )
+            return com.paymentcryptography.shared.CryptoTrace(
+                requestId = requestId,
+                operation = "EncryptData",
+                steps = listOf(
+                    com.paymentcryptography.shared.CryptoTraceStep(1, "Encrypt", "", listOf(key), emptyList(), "", ""),
+                ),
+                revealed = reveal,
+            )
         }
 
         override suspend fun listKeys(): List<KeyRow> = emptyList()

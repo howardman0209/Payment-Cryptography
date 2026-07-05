@@ -154,7 +154,9 @@ class KtorHsmApiClient(
         }
         val response = client.post("$rootUrl$path") {
             contentType(ContentType.Application.Json)
-            header("X-Hsm-Client", "ui")
+            // Capture a crypto trace for UI-run operations (loopback + admin token).
+            adminHeaders()
+            header("X-Hsm-Trace", "true")
             setBody(requestJson)
         }
         val body = response.bodyAsText()
@@ -184,6 +186,15 @@ class KtorHsmApiClient(
             adminHeaders()
             if (reveal) parameter("reveal", true)
         }
+        return response.requireSuccess().decode()
+    }
+
+    override suspend fun fetchCryptoTrace(requestId: String, reveal: Boolean): com.paymentcryptography.shared.CryptoTrace? {
+        val response = client.get("$rootUrl/_emulator/requests/${requestId.encodeURLPathPart()}/trace") {
+            adminHeaders()
+            if (reveal) parameter("reveal", true)
+        }
+        if (response.status.value == 404) return null
         return response.requireSuccess().decode()
     }
 

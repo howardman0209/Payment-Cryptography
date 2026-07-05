@@ -49,5 +49,9 @@ interface HsmGateway {
         primaryLabel: String,
     ): OperationResult = error("runDataOperation not supported")
 
+    /** Emulator-only crypto trace for a request id; null when none was captured. Masked unless [reveal]. */
+    suspend fun fetchCryptoTrace(requestId: String, reveal: Boolean = false): com.paymentcryptography.shared.CryptoTrace? =
+        error("fetchCryptoTrace not supported")
+
     fun close()
 }
