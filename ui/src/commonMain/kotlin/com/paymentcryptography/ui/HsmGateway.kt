@@ -40,5 +40,14 @@ interface HsmGateway {
     suspend fun tagKey(keyArn: String, key: String, value: String): Unit = error("tagKey not supported")
     suspend fun untagKey(keyArn: String, key: String): Unit = error("untagKey not supported")
 
+    // Data / MAC operations (M8.3). [path] is the data-plane path or the AWS
+    // JSON 1.0 target operation; [requestJson] is the pre-built request body.
+    suspend fun runDataOperation(
+        method: DataOperationCall,
+        requestJson: String,
+        primaryField: String,
+        primaryLabel: String,
+    ): OperationResult = error("runDataOperation not supported")
+
     fun close()
 }

@@ -142,6 +142,40 @@ class KtorHsmApiClient(
         awsControl("UntagResource", """{"ResourceArn":${quote(keyArn)},"TagKeys":[${quote(key)}]}""")
     }
 
+    override suspend fun runDataOperation(
+        method: DataOperationCall,
+        requestJson: String,
+        primaryField: String,
+        primaryLabel: String,
+    ): OperationResult {
+        val path = when (method) {
+            is DataOperationCall.KeyPath -> "/keys/${method.keyArn.encodeURLPathPart()}/${method.operation}"
+            is DataOperationCall.Path -> method.path
+        }
+        val response = client.post("$rootUrl$path") {
+            contentType(ContentType.Application.Json)
+            header("X-Hsm-Client", "ui")
+            setBody(requestJson)
+        }
+        val body = response.bodyAsText()
+        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+        val primary = if (primaryField.isNotEmpty()) parsed?.get(primaryField)?.jsonPrimitive?.contentOrNull ?: "" else ""
+        val errorType = if (response.status.value >= 400) parsed?.get("__type")?.jsonPrimitive?.contentOrNull else null
+        return OperationResult(
+            requestId = response.headers["X-Hsm-Request-Id"],
+            primaryLabel = primaryLabel,
+            primaryValue = primary,
+            requestJson = reformat(requestJson),
+            responseJson = reformat(body),
+            httpStatus = response.status.value,
+            errorType = errorType,
+        )
+    }
+
+    private fun reformat(raw: String): String =
+        runCatching { prettyPrinter.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), json.parseToJsonElement(raw)) }
+            .getOrDefault(raw)
+
     override suspend fun fetchRequests(): List<RequestLogSummary> =
         getAdmin("/_emulator/requests").decode<RequestLogList>().requests
 

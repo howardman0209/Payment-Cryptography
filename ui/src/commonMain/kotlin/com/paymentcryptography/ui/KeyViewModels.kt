@@ -20,6 +20,17 @@ data class KeyRow(
 /** Full key detail plus the raw AWS GetKey JSON for the wire-representation panel. */
 data class KeyDetail(val key: KeyRow, val awsJson: String)
 
+/** Result of a data/MAC operation: the parsed primary value plus the raw AWS request/response. */
+data class OperationResult(
+    val requestId: String?,
+    val primaryLabel: String,
+    val primaryValue: String,
+    val requestJson: String,
+    val responseJson: String,
+    val httpStatus: Int,
+    val errorType: String?,
+)
+
 /** Inputs for creating a symmetric key (AWS CreateKey) or importing a clear one (emulator). */
 data class CreateKeyForm(
     val algorithm: String,
