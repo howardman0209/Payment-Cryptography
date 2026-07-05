@@ -78,19 +78,24 @@ fun PaymentCryptographyApp(
     LaunchedEffect(serverRunning) {
         if (serverRunning) overviewController.refresh() else overviewController.markServerStopped()
     }
+    // Poll convention: one foreground load only when there is nothing to show yet
+    // (initial entry), then silent polls forever. Silent refreshes never toggle
+    // loading and keep the last good data on failure, so neither steady-state
+    // polling nor a repeatedly-failing server can flicker the screen.
     LaunchedEffect(destination, serverRunning) {
         if (destination != AppDestination.REQUEST_LOG || !serverRunning) return@LaunchedEffect
+        requestLogController.refresh(silent = requestLogState.requests.isNotEmpty())
         while (true) {
-            // Silent poll: no loading flicker, keeps data on transient failure.
-            requestLogController.refresh(silent = true)
             delay(2_000)
+            requestLogController.refresh(silent = true)
         }
     }
     LaunchedEffect(destination, serverRunning) {
         if (destination != AppDestination.KEYS || !serverRunning) return@LaunchedEffect
+        keysController.refresh(silent = keysState.keys.isNotEmpty())
         while (true) {
-            keysController.refresh(silent = keysState.keys.isNotEmpty())
             delay(3_000)
+            keysController.refresh(silent = true)
         }
     }
     LaunchedEffect(sensitiveDisplay.revealAll) {
