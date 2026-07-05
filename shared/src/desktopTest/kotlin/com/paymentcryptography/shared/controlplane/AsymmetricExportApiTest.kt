@@ -1,6 +1,7 @@
 package com.paymentcryptography.shared.controlplane
 
 import com.paymentcryptography.shared.crypto.Kcv
+import com.paymentcryptography.shared.crypto.asym.EccKeyExchange
 import com.paymentcryptography.shared.crypto.asym.RsaKeyExchange
 import com.paymentcryptography.shared.crypto.asym.Tr34KeyToken
 import com.paymentcryptography.shared.crypto.hexToBytes
@@ -59,11 +60,11 @@ class AsymmetricExportApiTest {
             setBody(body)
         }
 
-    private suspend fun HttpClient.createExportableKey(): JsonObject =
+    private suspend fun HttpClient.createExportableKey(algorithm: String = "AES_128"): JsonObject =
         control(
             "CreateKey",
             """
-            {"KeyAttributes":{"KeyAlgorithm":"AES_128","KeyClass":"SYMMETRIC_KEY",
+            {"KeyAttributes":{"KeyAlgorithm":"$algorithm","KeyClass":"SYMMETRIC_KEY",
               "KeyUsage":"TR31_D0_SYMMETRIC_DATA_ENCRYPTION_KEY",
               "KeyModesOfUse":{"Encrypt":true,"Decrypt":true}},"Exportable":true}
             """.trimIndent(),
@@ -71,32 +72,84 @@ class AsymmetricExportApiTest {
 
     @Test
     fun `RSA KeyCryptogram export wraps a key under the supplied certificate`() = test { client ->
-        val key = client.createExportableKey()
         val recipient = RsaKeyExchange.generateKeyPair(2048)
         val certificate = RsaKeyExchange.selfSignedCertificate(recipient, "External KRD")
         val certificateBase64 = Base64.getEncoder().encodeToString(
             RsaKeyExchange.toPem(certificate).encodeToByteArray()
         )
 
-        listOf("RSA_OAEP_SHA_256", "RSA_OAEP_SHA_512").forEach { wrappingSpec ->
-            val wrapped = client.control(
-                "ExportKey",
-                """
-                {"ExportKeyIdentifier":"${key.str("KeyArn")}","KeyMaterial":{"KeyCryptogram":{
-                  "CertificateAuthorityPublicKeyIdentifier":"arn:aws:payment-cryptography:local:000000000000:key/externalca00000000",
-                  "WrappingKeyCertificate":"$certificateBase64","WrappingSpec":"$wrappingSpec"}}}
-                """.trimIndent(),
-            ).json().getValue("WrappedKey").jsonObject
+        listOf(KeyAlgorithm.AES_128, KeyAlgorithm.TDES_2KEY).forEach { algorithm ->
+            val key = client.createExportableKey(algorithm.name)
+            listOf("RSA_OAEP_SHA_256", "RSA_OAEP_SHA_512").forEach { wrappingSpec ->
+                val wrapped = client.control(
+                    "ExportKey",
+                    """
+                    {"ExportKeyIdentifier":"${key.str("KeyArn")}","KeyMaterial":{"KeyCryptogram":{
+                      "CertificateAuthorityPublicKeyIdentifier":"arn:aws:payment-cryptography:local:000000000000:key/externalca00000000",
+                      "WrappingKeyCertificate":"$certificateBase64","WrappingSpec":"$wrappingSpec"}}}
+                    """.trimIndent(),
+                ).json().getValue("WrappedKey").jsonObject
 
-            assertEquals("KEY_CRYPTOGRAM", wrapped.str("WrappedKeyMaterialFormat"))
-            val clearKey = RsaKeyExchange.unwrap(
-                recipient.private,
-                wrapped.str("KeyMaterial").hexToBytes(),
-                wrappingSpec,
-            )
-            assertEquals(key.str("KeyCheckValue"), Kcv.compute(KeyAlgorithm.AES_128, clearKey))
-            clearKey.fill(0)
+                assertEquals("KEY_CRYPTOGRAM", wrapped.str("WrappedKeyMaterialFormat"))
+                val clearKey = RsaKeyExchange.unwrap(
+                    recipient.private,
+                    wrapped.str("KeyMaterial").hexToBytes(),
+                    wrappingSpec,
+                )
+                assertEquals(key.str("KeyCheckValue"), Kcv.compute(algorithm, clearKey))
+                clearKey.fill(0)
+            }
         }
+    }
+
+    @Test
+    fun `RSA KeyCryptogram export rejects unsupported keys and certificates`() = test { client ->
+        val rsa = RsaKeyExchange.generateKeyPair(2048)
+        val rsaCertificateBase64 = Base64.getEncoder().encodeToString(
+            RsaKeyExchange.toPem(RsaKeyExchange.selfSignedCertificate(rsa, "External KRD")).encodeToByteArray()
+        )
+        val aes256 = client.createExportableKey("AES_256")
+        val unsupportedKey = client.control(
+            "ExportKey",
+            """
+            {"ExportKeyIdentifier":"${aes256.str("KeyArn")}","KeyMaterial":{"KeyCryptogram":{
+              "CertificateAuthorityPublicKeyIdentifier":"alias/external-ca",
+              "WrappingKeyCertificate":"$rsaCertificateBase64"}}}
+            """.trimIndent(),
+        )
+        assertEquals(HttpStatusCode.BadRequest, unsupportedKey.status)
+        assertEquals("ValidationException", unsupportedKey.json().str("__type"))
+
+        val aes128 = client.createExportableKey()
+        val ecc = EccKeyExchange.generateKeyPair(KeyAlgorithm.ECC_NIST_P256)
+        val eccCertificateBase64 = Base64.getEncoder().encodeToString(
+            RsaKeyExchange.toPem(EccKeyExchange.selfSignedCertificate(ecc, "External ECC KRD")).encodeToByteArray()
+        )
+        val nonRsaCertificate = client.control(
+            "ExportKey",
+            """
+            {"ExportKeyIdentifier":"${aes128.str("KeyArn")}","KeyMaterial":{"KeyCryptogram":{
+              "CertificateAuthorityPublicKeyIdentifier":"alias/external-ca",
+              "WrappingKeyCertificate":"$eccCertificateBase64"}}}
+            """.trimIndent(),
+        )
+        assertEquals(HttpStatusCode.BadRequest, nonRsaCertificate.status)
+        assertEquals("ValidationException", nonRsaCertificate.json().str("__type"))
+
+        val weakRsa = RsaKeyExchange.generateKeyPair(1024)
+        val weakCertificateBase64 = Base64.getEncoder().encodeToString(
+            RsaKeyExchange.toPem(RsaKeyExchange.selfSignedCertificate(weakRsa, "Weak KRD")).encodeToByteArray()
+        )
+        val weakCertificate = client.control(
+            "ExportKey",
+            """
+            {"ExportKeyIdentifier":"${aes128.str("KeyArn")}","KeyMaterial":{"KeyCryptogram":{
+              "CertificateAuthorityPublicKeyIdentifier":"alias/external-ca",
+              "WrappingKeyCertificate":"$weakCertificateBase64"}}}
+            """.trimIndent(),
+        )
+        assertEquals(HttpStatusCode.BadRequest, weakCertificate.status)
+        assertEquals("ValidationException", weakCertificate.json().str("__type"))
     }
 
     @Test

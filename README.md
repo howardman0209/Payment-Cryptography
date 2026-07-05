@@ -168,7 +168,8 @@ Initial keys (e.g. a KEK) can be imported using RSA wrap/unwrap:
   attributes; the emulator unwraps it with the matching private key.
 - `ExportKey` with `KeyCryptogram` — wraps an exportable symmetric key with the
   RSA public key from the caller's base64-encoded wrapping certificate, using
-  RSA-OAEP SHA-256 or SHA-512, and returns a hex key cryptogram.
+  RSA-OAEP SHA-256 or SHA-512, and returns a hex key cryptogram. Export supports
+  TDES and AES-128 keys with currently-valid RSA-2048/3072/4096 certificates.
 
 `ReuseLastGeneratedToken: true` reuses a compatible import token when it has at
 least seven days of validity remaining; otherwise a new token is generated.

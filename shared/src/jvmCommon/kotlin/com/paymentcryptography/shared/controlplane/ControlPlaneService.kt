@@ -25,6 +25,9 @@ import com.paymentcryptography.shared.storage.HsmKeyStore
 import com.paymentcryptography.shared.storage.ImportTokenEntity
 import com.paymentcryptography.shared.storage.PaymentKeyEntity
 import com.paymentcryptography.shared.storage.TagEntity
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
+import java.security.interfaces.RSAPublicKey
 import kotlin.random.Random
 
 /** Version-agnostic unwrapped key block contents. */
@@ -496,17 +499,15 @@ class ControlPlaneService(
         exportKey: PaymentKeyEntity,
         cryptogram: KeyCryptogramExport,
     ): WrappedKeyJson {
-        if (!KeyAlgorithm.valueOf(exportKey.keyAlgorithm).isSymmetric) {
-            throw validation("KeyCryptogram export supports symmetric keys only")
+        val exportAlgorithm = KeyAlgorithm.valueOf(exportKey.keyAlgorithm)
+        if (exportAlgorithm !in setOf(KeyAlgorithm.TDES_2KEY, KeyAlgorithm.TDES_3KEY, KeyAlgorithm.AES_128)) {
+            throw validation("KeyCryptogram export supports TDES and AES_128 keys only")
         }
         val wrappingSpec = cryptogram.WrappingSpec ?: "RSA_OAEP_SHA_256"
+        val wrappingKey = rsaWrappingKey(cryptogram.WrappingKeyCertificate)
         val keyMaterial = keyStore.keyMaterial(exportKey.keyArn)
         val wrapped = try {
-            val certificate = RsaKeyExchange.certificateFromPem(decodeBase64(cryptogram.WrappingKeyCertificate))
-            if (certificate.publicKey.algorithm != "RSA") {
-                throw validation("WrappingKeyCertificate must contain an RSA public key")
-            }
-            RsaKeyExchange.wrap(certificate.publicKey, keyMaterial, wrappingSpec).toHexUpper()
+            RsaKeyExchange.wrap(wrappingKey, keyMaterial, wrappingSpec).toHexUpper()
         } catch (e: HsmApiException) {
             throw e
         } catch (e: IllegalArgumentException) {
@@ -523,6 +524,30 @@ class ControlPlaneService(
             KeyCheckValue = exportKey.keyCheckValue,
             KeyCheckValueAlgorithm = exportKey.keyCheckValueAlgorithm,
         )
+    }
+
+    private fun rsaWrappingKey(encodedCertificate: String): RSAPublicKey {
+        val certificate = try {
+            RsaKeyExchange.certificateFromPem(decodeBase64(encodedCertificate))
+        } catch (e: IllegalArgumentException) {
+            throw validation(e.message ?: "Invalid WrappingKeyCertificate")
+        } catch (e: Exception) {
+            throw validation("WrappingKeyCertificate could not be parsed: ${e.message}")
+        }
+        try {
+            certificate.checkValidity()
+        } catch (_: CertificateExpiredException) {
+            throw validation("WrappingKeyCertificate has expired")
+        } catch (_: CertificateNotYetValidException) {
+            throw validation("WrappingKeyCertificate is not yet valid")
+        }
+        val publicKey = certificate.publicKey as? RSAPublicKey
+            ?: throw validation("WrappingKeyCertificate must contain an RSA public key")
+        val bits = publicKey.modulus.bitLength()
+        if (bits !in setOf(2048, 3072, 4096)) {
+            throw validation("WrappingKeyCertificate RSA key must be 2048, 3072, or 4096 bits; got $bits")
+        }
+        return publicKey
     }
 
     private suspend fun exportTr34KeyBlock(
