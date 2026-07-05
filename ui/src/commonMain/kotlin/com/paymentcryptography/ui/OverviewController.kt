@@ -21,10 +21,16 @@ class OverviewController(private val gateway: HsmGateway) {
     private val mutableState = MutableStateFlow(OverviewUiState())
     val state: StateFlow<OverviewUiState> = mutableState.asStateFlow()
 
-    suspend fun refresh() {
-        mutableState.value = mutableState.value.copy(loading = true, errorMessage = null)
-        mutableState.value = try {
-            coroutineScope {
+    /**
+     * Reloads status, capabilities, and key count. Background polling should
+     * pass [silent] = true so it neither toggles the loading flag nor replaces
+     * good data with an error on transient failure. See RequestLogController for
+     * the shared convention.
+     */
+    suspend fun refresh(silent: Boolean = false) {
+        if (!silent) mutableState.value = mutableState.value.copy(loading = true, errorMessage = null)
+        try {
+            val result = coroutineScope {
                 val status = async { gateway.fetchStatus() }
                 val capabilities = async { gateway.fetchCapabilities() }
                 val keyCount = async { gateway.fetchKeyCount() }
@@ -34,8 +40,11 @@ class OverviewController(private val gateway: HsmGateway) {
                     keyCount = keyCount.await(),
                 )
             }
+            mutableState.value = result
         } catch (e: Exception) {
-            OverviewUiState(errorMessage = e.message ?: "The local emulator could not be reached")
+            if (!silent) {
+                mutableState.value = OverviewUiState(errorMessage = e.message ?: "The local emulator could not be reached")
+            }
         }
     }
 

@@ -79,7 +79,8 @@ fun PaymentCryptographyApp(
     LaunchedEffect(destination, serverRunning) {
         if (destination != AppDestination.REQUEST_LOG || !serverRunning) return@LaunchedEffect
         while (true) {
-            requestLogController.refresh()
+            // Silent poll: no loading flicker, keeps data on transient failure.
+            requestLogController.refresh(silent = true)
             delay(2_000)
         }
     }

@@ -19,13 +19,25 @@ class RequestLogController(private val gateway: HsmGateway) {
     private val mutableState = MutableStateFlow(RequestLogUiState())
     val state: StateFlow<RequestLogUiState> = mutableState.asStateFlow()
 
-    suspend fun refresh() {
-        val current = mutableState.value
-        mutableState.value = current.copy(loading = true, errorMessage = null)
-        mutableState.value = try {
-            current.copy(loading = false, requests = gateway.fetchRequests(), errorMessage = null)
+    /**
+     * Reloads the request list. Background polling should pass [silent] = true:
+     * a silent refresh does not toggle the loading flag and, on failure, keeps
+     * the last good data instead of flashing an error, so periodic polling does
+     * not make the screen flicker. Foreground/user-triggered refreshes leave
+     * [silent] = false to show loading and surface errors.
+     */
+    suspend fun refresh(silent: Boolean = false) {
+        if (!silent) mutableState.value = mutableState.value.copy(loading = true, errorMessage = null)
+        try {
+            val requests = gateway.fetchRequests()
+            mutableState.value = mutableState.value.copy(loading = false, requests = requests, errorMessage = null)
         } catch (e: Exception) {
-            current.copy(loading = false, errorMessage = e.message ?: "Request records could not be loaded")
+            if (!silent) {
+                mutableState.value = mutableState.value.copy(
+                    loading = false,
+                    errorMessage = e.message ?: "Request records could not be loaded",
+                )
+            }
         }
     }
 

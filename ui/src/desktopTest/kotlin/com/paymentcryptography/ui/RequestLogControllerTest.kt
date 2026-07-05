@@ -63,10 +63,34 @@ class RequestLogControllerTest {
         assertEquals(1, controller.state.value.maskGeneration)
     }
 
+    @Test
+    fun `silent refresh keeps loading false and preserves data on failure`() = runBlocking {
+        val gateway = FakeRequestGateway()
+        val controller = RequestLogController(gateway)
+
+        controller.refresh()
+        assertEquals(1, controller.state.value.requests.size)
+
+        // A silent poll failure must not clear data, raise an error, or flip loading.
+        gateway.failRequests = true
+        controller.refresh(silent = true)
+        assertFalse(controller.state.value.loading)
+        assertNull(controller.state.value.errorMessage)
+        assertEquals(1, controller.state.value.requests.size)
+
+        // A foreground refresh failure does surface an error.
+        controller.refresh(silent = false)
+        assertEquals("boom", controller.state.value.errorMessage)
+    }
+
     private class FakeRequestGateway : HsmGateway {
         var cleared = false
+        var failRequests = false
 
-        override suspend fun fetchRequests(): List<RequestLogSummary> = listOf(SUMMARY)
+        override suspend fun fetchRequests(): List<RequestLogSummary> {
+            if (failRequests) throw RuntimeException("boom")
+            return listOf(SUMMARY)
+        }
 
         override suspend fun fetchRequest(requestId: String, reveal: Boolean): RequestLogDetail = RequestLogDetail(
             summary = SUMMARY,
